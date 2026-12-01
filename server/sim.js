@@ -17,12 +17,18 @@ import {
   PREDICT_MS,
   RECONNECT_GRACE_MS,
   SLOT_HOLD_MS,
+  SPAWN_GRACE_TICKS,
   SURVIVAL_PER_SEC,
   TELEPORT_DIST,
   TICK_HZ,
+  TRAIL_GROWTH_PER_SEC,
+  TRAIL_MAX_LEN,
+  TRAIL_PICKUP_BONUS,
   TRAIL_RADIUS,
+  TRAIL_START_LEN,
   WIN_BONUS,
   nowFromTick,
+  spawnClearancePx,
 } from "../shared/constants.js";
 import {
   addedLatency,
@@ -114,6 +120,9 @@ export function addPlayer(game, { id, token, name }) {
     roundKills: 0,
     livedTicks: 0,
     render: [],
+    ink: [],
+    inkLen: 0,
+    trailBudget: TRAIL_START_LEN,
     pointN: 0,
     delaySamples: [],
     recentDrops: [],
@@ -179,7 +188,7 @@ export function startRound(game) {
     p.waiting = false;
     p.alive = true;
     p.inRound = true;
-    p.spawnGrace = 40;
+    p.spawnGrace = SPAWN_GRACE_TICKS;
     p.gapCd = 24 + Math.floor(game.rng() * 40);
   });
   for (const p of game.players) {
@@ -188,6 +197,8 @@ export function startRound(game) {
     p.waiting = true;
     p.inRound = false;
     p.render = [];
+    p.ink = [];
+    p.inkLen = 0;
     p.effects = [];
     p.shield = false;
     p.queue = [];
@@ -219,6 +230,9 @@ function resetBody(player, spot) {
   player.roundKills = 0;
   player.livedTicks = 0;
   player.render = [];
+  player.ink = [];
+  player.inkLen = 0;
+  player.trailBudget = TRAIL_START_LEN;
   player.deathX = null;
   player.deathY = null;
   player.bloatHoldMs = 0;
@@ -228,25 +242,31 @@ function resetBody(player, spot) {
   player.recentDrops = [];
 }
 
+/**
+ * Even ring, rotated by the round's RNG, every worm aimed at the centre.
+ * The radius is the straight clearance (protection travel plus margin) plus
+ * a gap so those inward paths have not met yet. Driving straight therefore
+ * stays clear of the wall and of every other worm past the moment protection ends.
+ */
 function spawnSpots(game, n) {
-  const pts = [];
-  for (let attempt = 0; attempt < 500 && pts.length < n; attempt++) {
-    const x = 110 + game.rng() * (ARENA.w - 220);
-    const y = 110 + game.rng() * (ARENA.h - 220);
-    if (pts.every((p) => (p.x - x) ** 2 + (p.y - y) ** 2 > 140 ** 2)) {
-      pts.push({ x, y, angle: game.rng() * Math.PI * 2 });
-    }
-  }
-  const cols = 5;
-  while (pts.length < n) {
-    const i = pts.length;
-    pts.push({
-      x: 180 + (i % cols) * 260,
-      y: 160 + Math.floor(i / cols) * 200,
-      angle: game.rng() * Math.PI * 2,
+  const cx = ARENA.w / 2;
+  const cy = ARENA.h / 2;
+  const travel = spawnClearancePx();
+  const maxR = Math.min(cx, cy) - 40;
+  const radius = Math.min(maxR, travel + 80);
+  const spin = game.rng() * Math.PI * 2;
+  const spots = [];
+  for (let i = 0; i < n; i++) {
+    const theta = spin + (i * Math.PI * 2) / n;
+    const x = cx + Math.cos(theta) * radius;
+    const y = cy + Math.sin(theta) * radius;
+    spots.push({
+      x,
+      y,
+      angle: Math.atan2(cy - y, cx - x),
     });
   }
-  return pts;
+  return spots;
 }
 
 export function enqueueInput(game, player, input) {
@@ -363,6 +383,15 @@ export function step(game) {
     if (!player.alive) continue;
     player.roundScore += SURVIVAL_PER_SEC / TICK_HZ;
     player.livedTicks += 1;
+    player.trailBudget = Math.min(
+      TRAIL_MAX_LEN,
+      player.trailBudget + TRAIL_GROWTH_PER_SEC / TICK_HZ,
+    );
+  }
+
+  if (game.trailDirty) {
+    game.trail = game.trail.filter((pt) => pt.on);
+    game.trailDirty = false;
   }
 
   if (game.phase !== "playing") return;
@@ -474,13 +503,23 @@ function updateGap(game, player) {
 }
 
 function addPoint(game, player) {
+  const prev = player.ink[player.ink.length - 1];
+  const brk = !prev || player.breakNext;
+  player.pointN += 1;
   const pt = {
     x: player.x,
     y: player.y,
     ownerId: player.id,
     tick: game.tick,
     on: true,
+    n: player.pointN,
+    b: brk ? 1 : 0,
+    seg: 0,
   };
+  if (!brk && prev) {
+    pt.seg = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+    player.inkLen += pt.seg;
+  }
   game.trail.push(pt);
   const key = cellKey(pt.x, pt.y);
   let bucket = game.grid.get(key);
@@ -489,14 +528,76 @@ function addPoint(game, player) {
     game.grid.set(key, bucket);
   }
   bucket.push(pt);
-  player.pointN += 1;
-  player.render.push({
-    n: player.pointN,
+  player.ink.push(pt);
+  player.breakNext = false;
+  trimInk(game, player);
+  publishInk(player);
+}
+
+function publishInk(player) {
+  player.render = player.ink.map((pt) => ({
+    n: pt.n,
     x: pt.x,
     y: pt.y,
-    b: player.breakNext ? 1 : 0,
-  });
-  player.breakNext = false;
+    b: pt.b ? 1 : 0,
+  }));
+}
+
+function detachGrid(game, pt) {
+  const key = cellKey(pt.x, pt.y);
+  const bucket = game.grid.get(key);
+  if (!bucket) return;
+  const index = bucket.indexOf(pt);
+  if (index >= 0) bucket.splice(index, 1);
+  if (!bucket.length) game.grid.delete(key);
+}
+
+function expirePoint(game, pt) {
+  pt.on = false;
+  detachGrid(game, pt);
+  game.trailDirty = true;
+}
+
+function trimInk(game, player) {
+  const max = Math.min(TRAIL_MAX_LEN, player.trailBudget);
+  while (player.ink.length > 1 && player.inkLen > max) {
+    const removed = player.ink.shift();
+    expirePoint(game, removed);
+    const next = player.ink[0];
+    if (next && next.seg > 0) {
+      player.inkLen -= next.seg;
+      next.seg = 0;
+      next.b = 1;
+    }
+  }
+  if (player.inkLen < 1e-6) player.inkLen = 0;
+}
+
+function recomputeInk(player) {
+  const source = player.ink || [];
+  const kept = [];
+  let len = 0;
+  let skipped = false;
+  for (const pt of source) {
+    if (!pt.on) {
+      skipped = true;
+      continue;
+    }
+    const prev = kept[kept.length - 1];
+    if (!prev || pt.b || skipped) {
+      pt.seg = 0;
+      pt.b = 1;
+    } else {
+      pt.seg = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+      pt.b = 0;
+      len += pt.seg;
+    }
+    skipped = false;
+    kept.push(pt);
+  }
+  player.ink = kept;
+  player.inkLen = len;
+  publishInk(player);
 }
 
 function cellKey(x, y) {
@@ -587,23 +688,13 @@ function carve(game, x, y, radius) {
     if (!pt.on) continue;
     const dx = pt.x - x;
     const dy = pt.y - y;
-    if (dx * dx + dy * dy <= r2) pt.on = false;
+    if (dx * dx + dy * dy > r2) continue;
+    pt.on = false;
+    detachGrid(game, pt);
   }
-  for (const player of game.players) {
-    const next = [];
-    let brk = true;
-    for (const pt of player.render) {
-      const dx = pt.x - x;
-      const dy = pt.y - y;
-      if (dx * dx + dy * dy <= r2) {
-        brk = true;
-        continue;
-      }
-      next.push(brk ? { ...pt, b: 1 } : pt);
-      brk = false;
-    }
-    player.render = next;
-  }
+  for (const player of game.players) recomputeInk(player);
+  game.trail = game.trail.filter((pt) => pt.on);
+  game.trailDirty = false;
   game.epoch += 1;
 }
 
@@ -615,6 +706,7 @@ function collectPickups(game, player) {
     if (dx * dx + dy * dy > (PICKUP_RADIUS + HEAD_RADIUS) ** 2) continue;
     game.pickups.splice(i, 1);
     player.roundScore += PICKUP_POINTS;
+    player.trailBudget = Math.min(TRAIL_MAX_LEN, player.trailBudget + TRAIL_PICKUP_BONUS);
     applyPickup(game, player, pickup.kind);
   }
 }
@@ -860,6 +952,8 @@ function enterLobby(game) {
     p.shield = false;
     p.queue = [];
     p.render = [];
+    p.ink = [];
+    p.inkLen = 0;
     p.deathX = null;
     p.deathY = null;
     p.bloatHoldMs = 0;

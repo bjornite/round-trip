@@ -1,6 +1,7 @@
 import { attachSoundtrack } from "/audio/controller.js";
-import { EFFECTS } from "/shared/constants.js";
-import { createWorld, drawArena, fillScores } from "/render.js";
+import { stepCamera } from "/shared/camera.js";
+import { ARENA, EFFECTS } from "/shared/constants.js";
+import { createWorld, drawArena, fillScores, playerFocus } from "/render.js";
 import { startSnow } from "/snow.js";
 
 const $ = (id) => document.getElementById(id);
@@ -28,6 +29,11 @@ let toastTimer = 0;
 const keys = { left: false, right: false };
 const pads = { left: false, right: false };
 const touch = { left: false, right: false };
+
+const CAMERA_KEY = "round-trip-camera";
+let cameraMode = localStorage.getItem(CAMERA_KEY) === "full" ? "full" : "chase";
+const cam = { x: ARENA.w / 2, y: ARENA.h / 2, scale: 1, ready: false };
+let lastPaint = 0;
 
 const soundtrack = attachSoundtrack("play", {
   toggle: $("sound-toggle"),
@@ -72,6 +78,22 @@ bindHold($("pad-left"), (down) => { pads.left = down; $("pad-left").classList.to
 bindHold($("pad-right"), (down) => { pads.right = down; $("pad-right").classList.toggle("held", down); });
 bindHold($("touch-left"), (down) => { touch.left = down; });
 bindHold($("touch-right"), (down) => { touch.right = down; });
+paintCameraButton();
+$("camera-toggle").addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  cameraMode = cameraMode === "full" ? "chase" : "full";
+  localStorage.setItem(CAMERA_KEY, cameraMode);
+  paintCameraButton();
+});
+
+function paintCameraButton() {
+  const chase = cameraMode !== "full";
+  const button = $("camera-toggle");
+  button.textContent = chase ? "Whole arena" : "Follow me";
+  button.setAttribute("aria-pressed", chase ? "true" : "false");
+  button.setAttribute("aria-label", chase ? "Show the whole arena" : "Follow your worm");
+}
 
 addEventListener("keydown", (event) => {
   if (event.target?.closest?.("input, textarea")) return;
@@ -306,7 +328,7 @@ function setConn(mode) {
   node.querySelector("span").textContent = mode === "ok" ? "Linked" : mode === "bad" ? "Reconnecting" : "Linking";
 }
 
-function paint() {
+function paint(now) {
   const dpr = Math.min(2, devicePixelRatio || 1);
   const width = canvas.clientWidth || 1;
   const height = canvas.clientHeight || 1;
@@ -314,7 +336,25 @@ function paint() {
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
   }
-  drawArena(canvas.getContext("2d"), world, width, height, dpr, { meId, labels: width > 700 });
+  const dt = lastPaint ? now - lastPaint : 16;
+  lastPaint = now;
+  const focus = playerFocus(world, meId, now);
+  const phase = world.state?.phase;
+  const inRound = phase === "countdown" || phase === "playing" || phase === "ended";
+  const view = stepCamera(cam, {
+    mode: cameraMode,
+    width,
+    height,
+    targetX: focus ? focus.x : ARENA.w / 2,
+    targetY: focus ? focus.y : ARENA.h / 2,
+    follow: !!focus && inRound,
+    dt,
+  });
+  drawArena(canvas.getContext("2d"), world, width, height, dpr, {
+    meId,
+    labels: view.chase || width > 700,
+    view,
+  });
   requestAnimationFrame(paint);
 }
 

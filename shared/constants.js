@@ -45,6 +45,30 @@ export const LOSS_CAP = 0.7;
 export const RECONNECT_GRACE_MS = 8000;
 export const SLOT_HOLD_MS = 120000;
 export const MAX_PLAYERS = 15;
+
+/** Ticks of spawn invulnerability. At base speed that is 200px of travel. */
+export const SPAWN_GRACE_TICKS = 40;
+/**
+ * Extra straight-line distance, past spawn protection, that every spawn must
+ * keep clear of walls and of every other spawn's path.
+ */
+export const SPAWN_CLEARANCE_MARGIN = 120;
+/** Minimum distance between two spawn points. */
+export const SPAWN_SEPARATION = 150;
+/** Minimum gap between the straight paths driven during that clearance. */
+export const SPAWN_PATH_GAP = 28;
+
+/**
+ * Ink length in arena pixels. A worm starts short and grows as it survives
+ * and as it picks packets up. Oldest ink expires and stops being lethal.
+ * Tuned for 15 worms on 1600×900: the opening stays open, and a full 90s
+ * life reaches the cap (one arena width). At 150px/s, 280px is just under
+ * two seconds of ink. Growth is 15px per second survived, plus 90px per pickup.
+ */
+export const TRAIL_START_LEN = 280;
+export const TRAIL_GROWTH_PER_SEC = 15;
+export const TRAIL_PICKUP_BONUS = 90;
+export const TRAIL_MAX_LEN = 1600;
 export const TELEPORT_DIST = 180;
 export const PREDICT_MS = 800;
 export const PICKUP_RADIUS = 18;
@@ -160,4 +184,9 @@ export const EFFECT_IDS = Object.freeze(Object.keys(EFFECTS));
 
 export function nowFromTick(tick) {
   return Math.round((tick * 1000) / TICK_HZ);
+}
+
+/** Distance a straight, unimpaired worm travels during protection, plus the margin. */
+export function spawnClearancePx() {
+  return (BASE_SPEED * SPAWN_GRACE_TICKS) / TICK_HZ + SPAWN_CLEARANCE_MARGIN;
 }

@@ -103,6 +103,7 @@ a { color: var(--brand-soft); }
 .conn.bad b { background: var(--danger); }
 
 .stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -117,10 +118,27 @@ a { color: var(--brand-soft); }
 .stage > .pads { grid-area: pads; }
 .arena {
   position: relative;
+  z-index: 1;
   min-width: 0;
   min-height: 0;
   background: #07091a;
 }
+.camera-toggle {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  right: 8px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(16, 20, 43, 0.92);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  touch-action: none;
+}
+.camera-toggle:active { background: var(--brand); border-color: var(--brand); }
 .arena canvas {
   position: absolute;
   inset: 0;
@@ -140,6 +158,7 @@ a { color: var(--brand-soft); }
 }
 .banner {
   top: 12px;
+  max-width: calc(100% - 132px);
   background: rgba(16, 20, 43, 0.88);
   border: 1px solid var(--line);
   padding: 8px 12px;
@@ -415,6 +434,56 @@ dialog h3 { margin: 16px 0 6px; font-size: 14px; letter-spacing: 0.08em; text-tr
   .join-url { overflow-wrap: break-word; font-size: 15px; }
   .host-strip { display: none; }
   .actions { grid-template-columns: 1fr; }
+}
+
+/* A landscape phone is wider than it is tall, but still under the 860px
+   stack. Keep the short side for the arena instead of parking the pipe
+   and the scoreboard above it. */
+@media (max-height: 520px) {
+  .app .top { padding: 4px 10px 4px; }
+  .app .top h1 { font-size: 16px; }
+  .app .overline, .app .tag, .app .lights, .app #phase { display: none; }
+  .app .stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "arena"
+      "pads";
+  }
+  .app .rail {
+    grid-area: arena;
+    position: absolute;
+    z-index: 4;
+    top: 8px;
+    left: 8px;
+    right: auto;
+    width: min(240px, 46vw);
+    max-height: none;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .app .rail .board,
+  .app .rail .spark-wrap,
+  .app .rail .chips,
+  .app .rail .hud h2 { display: none; }
+  .app .rail .hud {
+    pointer-events: auto;
+    background: rgba(16, 20, 43, 0.88);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 6px 8px;
+  }
+  .app .rail .who strong { font-size: 14px; }
+  .app .rail .who b { font-size: 16px; }
+  .app .rail .stats { margin: 4px 0 0; gap: 4px; }
+  .app .rail .stats div { padding: 3px 4px; }
+  .app .rail .stats dd { font-size: 11px; }
+  .app .pads { padding: 6px; gap: 6px; }
+  .app .pads button { min-height: 44px; }
+  .app .key-hint { display: none; }
 }
 @media (pointer: coarse) {
   .key-hint { display: none; }

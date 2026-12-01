@@ -23,7 +23,13 @@ export function frameFor(game, client) {
       const sent = client.sent.get(player.id) || 0;
       const fresh = [];
       for (const pt of pts) if (pt.n > sent) fresh.push(pack(pt));
-      if (fresh.length) deltas.push({ id: player.id, pts: fresh });
+      if (fresh.length) {
+        deltas.push({
+          id: player.id,
+          pts: fresh,
+          from: pts[0].n,
+        });
+      }
     }
     client.sent.set(player.id, pts.length ? pts[pts.length - 1].n : 0);
   }
