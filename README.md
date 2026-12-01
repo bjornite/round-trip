@@ -142,6 +142,44 @@ New project from the repo, start command `npm start`. Railway provides `PORT`. A
 
 On every host, set `HOST_PIN` to something you can remember. Open `/screen` and `/host` on the public URL. Phones do not need to be on the same network.
 
+## Soundtrack
+
+The score is generated in the browser with the Web Audio API. There are no music files and nothing to license. Oscillators, a noise buffer, a short gated-reverb impulse, and a step sequencer run on their own timer, off the canvas loop.
+
+It is a dark synthwave bed for the `#0002BE` arena: minor keys, an arpeggiated saw bass, a gated-reverb snare, detuned pads, and a little sleigh-bell percussion in the lobby.
+
+| Cue | When | Tempo | Character |
+| --- | --- | --- | --- |
+| Lobby | Waiting, and between rounds | 95 BPM | Sparse D-minor arp, warm pad, sleigh-bell hats, a short chime phrase |
+| Round | Countdown and live play | 122 BPM | Four-on-the-floor, driving arp. Busier hats, a lead, and a higher filter as fewer curves remain |
+| Sting | Round over | 122 BPM, two bars | Rising line into an A-major chord and bells. Plays once |
+
+The round arrangement starts restrained with a full field and opens up as the alive count falls. One player left is the busiest version.
+
+Music plays on `/screen`. The projector shows **Click to enable sound** until the first click or tap (browsers block autoplay). Mute and volume sit in the footer and are stored in `localStorage` under `round-trip-screen-audio`.
+
+Phones and laptops stay quiet. **Sound** in the player header turns the same score on for that device only, plus short effects: a pickup blip, a hit when an attack lands on you, and a crash. That choice is `round-trip-play-audio`, muted by default. `/host` has a **Music** on/off switch (`round-trip-host-audio`) so the desk can monitor without adding another speaker to the room.
+
+Attacks degrade the music for under a second, on the projector when anyone is hit and on a phone only for that player's own pipe:
+
+| Packet | What you hear |
+| --- | --- |
+| Latency spike | The sequence stalls and the pitch drops, like a tape stop |
+| Jitter | Pitch wobble |
+| Packet loss | A few beats drop out |
+| Bufferbloat | The mix muffles, then opens in a short burst |
+| DDoS | A bitcrushed patch |
+
+QoS, the shield, and the other fixes leave the score alone. A fresh copy of the same impairment can glitch again; a DDoS that tags the whole field is one crush, not fifteen.
+
+To bounce a demo without playing the game, render about twenty seconds of each cue (and a round with the five glitches) through headless Chrome:
+
+```bash
+node scripts/render-soundtrack.mjs
+```
+
+That writes 16-bit WAVs next to the command's output directory using `OfflineAudioContext`.
+
 ## Tests
 
 ```bash
@@ -154,6 +192,7 @@ That runs:
 - scoring: survival, kill credit, last-alive bonus, timed win, and a leaderboard file that reloads after a new process
 - every impairment and fix, including the 300 ms queue, jitter wobble, dropped inputs, throttle, bufferbloat burst, DDoS, route tightness, firewall, anycast, and edge-cache prediction
 - a headless match: 15 WebSocket bots play three rounds, then a fresh server reads the same score file
+- soundtrack: which cue plays for each phase, how intensity follows the alive count, which impairment maps to which glitch, and a mocked AudioContext that schedules notes off the render loop
 
 ## How it stays in sync
 

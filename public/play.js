@@ -1,3 +1,4 @@
+import { attachSoundtrack } from "/audio/controller.js";
 import { EFFECTS } from "/shared/constants.js";
 import { createWorld, drawArena, fillScores } from "/render.js";
 import { startSnow } from "/snow.js";
@@ -27,6 +28,12 @@ let toastTimer = 0;
 const keys = { left: false, right: false };
 const pads = { left: false, right: false };
 const touch = { left: false, right: false };
+
+const soundtrack = attachSoundtrack("play", {
+  toggle: $("sound-toggle"),
+  volume: $("sound-volume"),
+  volumeLabel: $("sound-volume-label"),
+});
 
 startSnow($("snow"));
 requestAnimationFrame(paint);
@@ -67,6 +74,7 @@ bindHold($("touch-left"), (down) => { touch.left = down; });
 bindHold($("touch-right"), (down) => { touch.right = down; });
 
 addEventListener("keydown", (event) => {
+  if (event.target?.closest?.("input, textarea")) return;
   if (event.key === "ArrowLeft" || event.key === "a" || event.key === "A") keys.left = true;
   if (event.key === "ArrowRight" || event.key === "d" || event.key === "D") keys.right = true;
   if (["ArrowLeft", "ArrowRight", " "].includes(event.key)) event.preventDefault();
@@ -157,6 +165,7 @@ function onMessage(msg) {
   banner.hidden = !line;
   banner.textContent = line || "";
   if (msg.events?.length) showToast(msg.events[msg.events.length - 1]);
+  soundtrack.sync({ ...msg, meName: msg.hud?.name || $("me-name").textContent });
   if (msg.hud?.appliedSeq && sentAt.has(msg.hud.appliedSeq)) {
     /* client observation is available; the displayed figure uses the server age */
   }

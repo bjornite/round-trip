@@ -22,6 +22,11 @@
       <div class="top-meta">
         <span id="phase" class="pill">Connecting</span>
         <span id="conn" class="conn"><b></b><span>Link</span></span>
+        <button id="sound-toggle" class="ghost" type="button" aria-pressed="false">Sound</button>
+        <label class="volume volume-slim" id="sound-volume-label" hidden>
+          <span class="sr">Volume</span>
+          <input id="sound-volume" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Volume">
+        </label>
         <button id="help-btn" class="ghost" type="button">Effects</button>
       </div>
     </header>

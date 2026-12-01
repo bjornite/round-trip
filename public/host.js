@@ -1,3 +1,4 @@
+import { attachSoundtrack } from "/audio/controller.js";
 import { fillScores } from "/render.js";
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +10,8 @@ let ws = null;
 let confirmReset = false;
 let note = "";
 let noteUntil = 0;
+
+const soundtrack = attachSoundtrack("host", { toggle: $("music") });
 
 $("start").addEventListener("click", () => send("start"));
 $("end").addEventListener("click", () => send("end"));
@@ -62,6 +65,7 @@ function connect() {
             : "Lobby";
       const extra = Date.now() < noteUntil ? `${note} ` : "";
       $("status").textContent = `${extra}${label}`;
+      soundtrack.sync(msg);
     }
   });
   ws.addEventListener("close", () => setTimeout(connect, 700));

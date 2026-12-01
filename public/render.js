@@ -276,6 +276,7 @@ export function fillScores(list, rows, mode) {
   const data = rows || [];
   if (!data.length) {
     const li = document.createElement("li");
+    li.className = "empty";
     li.textContent = mode === "round" ? "Waiting for the start" : "No rounds yet";
     list.append(li);
     return;

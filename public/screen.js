@@ -1,3 +1,4 @@
+import { attachSoundtrack } from "/audio/controller.js";
 import { createWorld, drawArena, fillScores } from "/render.js";
 import { startSnow } from "/snow.js";
 
@@ -6,20 +7,18 @@ const canvas = $("game");
 const world = createWorld();
 const feed = [];
 let ws = null;
-let audio = null;
-let soundOn = false;
+const soundtrack = attachSoundtrack("screen", {
+  hint: $("sound-hint"),
+  mute: $("sound-mute"),
+  volume: $("volume"),
+  volumeLabel: $("volume-label"),
+});
 
 const pin = new URLSearchParams(location.search).get("pin");
 if (pin) {
   $("host-strip").hidden = false;
   $("start").addEventListener("click", () => admin("start"));
   $("drop").addEventListener("click", () => admin("drop"));
-  $("sound").addEventListener("click", () => {
-    soundOn = !soundOn;
-    if (soundOn && !audio) audio = new AudioContext();
-    if (audio?.state === "suspended") audio.resume();
-    $("sound").textContent = soundOn ? "Sound on" : "Sound";
-  });
 }
 
 startSnow($("snow"));
@@ -49,6 +48,7 @@ function connect() {
     $("phase").textContent = phaseLabel(msg);
     $("alive").textContent = msg.phase === "playing" ? `${msg.alive} live` : "";
     if (msg.events?.length) pushFeed(msg.events);
+    soundtrack.sync(msg);
   });
   ws.addEventListener("close", () => setTimeout(connect, 700));
   ws.addEventListener("error", () => {});
@@ -65,10 +65,7 @@ function phaseLabel(msg) {
 }
 
 function pushFeed(events) {
-  for (const text of events) {
-    feed.unshift(text);
-    if (/crashed|hit the wall|takes the round|is live/.test(text)) blip(text);
-  }
+  for (const text of events) feed.unshift(text);
   while (feed.length > 6) feed.pop();
   const list = $("feed");
   list.replaceChildren();
@@ -78,21 +75,6 @@ function pushFeed(events) {
     list.append(li);
   }
   $("toast").textContent = feed[0] || "";
-}
-
-function blip(text) {
-  if (!soundOn || !audio) return;
-  const crash = /crashed|wall|offline/.test(text);
-  const osc = audio.createOscillator();
-  const gain = audio.createGain();
-  osc.type = crash ? "triangle" : "sine";
-  osc.frequency.value = crash ? 140 : 520;
-  gain.gain.value = 0.03;
-  osc.connect(gain);
-  gain.connect(audio.destination);
-  osc.start();
-  gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + (crash ? 0.18 : 0.12));
-  osc.stop(audio.currentTime + 0.2);
 }
 
 function admin(action) {
