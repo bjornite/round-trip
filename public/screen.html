@@ -27,6 +27,7 @@
         <canvas id="game" aria-label="Arena"></canvas>
         <canvas id="snow" aria-hidden="true"></canvas>
         <div id="toast" class="toast" aria-live="polite"></div>
+        <button id="sound-hint" class="sound-hint" type="button">Click to enable sound</button>
       </div>
       <aside class="screen-side">
         <section class="board side-block">
@@ -51,10 +52,16 @@
         <p id="join-url" class="join-url">…</p>
         <p>Pick a name. Left and right steer. Last curve standing takes the round.</p>
       </div>
+      <div class="sound-controls">
+        <button id="sound-mute" class="ghost" type="button" hidden>Mute</button>
+        <label class="volume" id="volume-label" hidden>
+          <span>Vol</span>
+          <input id="volume" type="range" min="0" max="1" step="0.01" value="0.85" aria-label="Projector volume">
+        </label>
+      </div>
       <div class="host-strip" id="host-strip" hidden>
         <button id="start" class="primary" type="button">Start round</button>
         <button id="drop" class="ghost" type="button">Drop packets</button>
-        <button id="sound" class="ghost" type="button">Sound</button>
       </div>
     </footer>
   </div>
