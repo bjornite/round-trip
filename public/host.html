@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07091A">
+  <title>Round Trip · host</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="host">
+    <p class="overline">CUJO AI · office Christmas</p>
+    <h1>Host desk</h1>
+    <p class="tag">The PIN is printed in the server console when the game starts. Players never need it.</p>
+    <label for="pin">Host PIN</label>
+    <input id="pin" type="text" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="4 digits">
+    <div class="actions">
+      <button id="start" class="primary" type="button">Start round</button>
+      <button id="end" type="button">End round</button>
+      <button id="drop" type="button">Drop packets</button>
+      <button id="reset" class="danger" type="button">Reset tonight's scores</button>
+    </div>
+    <p id="status" class="status-line"></p>
+    <section class="board">
+      <h2>Tonight</h2>
+      <ol id="tonight"></ol>
+    </section>
+    <p class="links"><a href="/">Play</a> · <a href="/screen">Projector</a></p>
+    <p id="join" class="join-url"></p>
+  </main>
+  <script type="module" src="/host.js"></script>
+</body>
+</html>
