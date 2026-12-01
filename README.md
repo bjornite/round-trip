@@ -1,0 +1,174 @@
+# Round Trip
+
+A browser party game for a CUJO AI office Christmas party. Everyone steers a curve that leaves a trail. Touch a trail or the wall and you are out. Last one alive takes the round.
+
+It plays like *Achtung, die Kurve!* with a slither of collectible packets. The packets are network impairments and fixes, and they are real: the server delays, drops, slows, or bursts your steering. Your phone shows the numbers move.
+
+About fifteen people can share one arena on the office Wi-Fi.
+
+## Run it
+
+```bash
+npm install && npm start
+```
+
+The process prints the URLs and the host PIN:
+
+```
+Local    http://127.0.0.1:4317
+LAN      http://192.168.1.20:4317
+Screen   http://192.168.1.20:4317/screen
+Host     http://192.168.1.20:4317/host
+PIN      4821
+```
+
+Phones and laptops on the same Wi-Fi open the LAN URL. Put `/screen` on the projector. The PIN is only for the person running the party.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `PORT` | `4317` | HTTP and WebSocket port |
+| `HOST_PIN` | random 4 digits | Unlocks host controls |
+| `DATA_DIR` | `./data` | Where `leaderboard.json` is written |
+
+Node 20 or newer.
+
+## Controls
+
+- **Desktop:** hold `A` / `←` to turn left, `D` / `→` to turn right. Release both to run straight.
+- **Phone:** hold the left or right half of the arena, or the buttons along the bottom.
+- Turning is continuous. You do not tap to change direction once; you hold the turn.
+- Gaps open in your trail at random. That is the only clean way through your own ink.
+
+Join with a name. You keep a colour for the session. Leave and come back on the same browser and you reclaim it, including mid-round if you return within 8 seconds. A new person who arrives during a round waits for the next one. The arena holds 15 players; someone who has been gone for two minutes in the lobby frees a seat.
+
+## How a round scores
+
+| Event | Points |
+| --- | --- |
+| Each second you survive | 10 |
+| Someone dies on your trail | 100 |
+| You are the last one alive, or ahead when time runs out | 250 |
+| Picking up a packet | 40 |
+
+A round lasts until one player is left, or 90 seconds, whichever comes first. Crashing into your own trail does not pay anyone. Walls do not either. The **this round** list is the live round. **Tonight** adds every finished round and is written to `data/leaderboard.json`, so a server restart keeps the session.
+
+## Packets
+
+Packets spawn on the field during a round. Coral ones are attacks and hit the nearest living opponent. Blue ones help you. DDoS hits everyone except you.
+
+The effects are applied on the server, to that player's input queue and movement. The client only sends a steer value.
+
+### Attacks
+
+| Packet | Lasts | What the server does |
+| --- | --- | --- |
+| Latency spike | 5 s | Steering waits an extra **300 ms** before it is applied. |
+| Jitter | 5 s | Each input waits a random **0–220 ms**, and the heading wobbles. |
+| Packet loss | 5 s | About **32%** of steering packets are dropped, and some ticks ignore the stick so you run straight. |
+| Bandwidth throttle | 5 s | Speed falls to **62%**. |
+| Bufferbloat | 6 s | Inputs sit in a queue for about **450 ms**, then the stored turn is applied in one burst (capped so it is a whip, not a spin). |
+| DDoS | 4.5 s | Everyone else gets **+100 ms**, **12%** loss and **88%** speed. You do not. |
+
+### Fixes
+
+| Packet | Lasts | What the server does |
+| --- | --- | --- |
+| QoS fast lane | 5 s | Speed rises to **142%**. |
+| FEC shield | until it pops | You survive the next crash. The shield shoves you back and cuts a hole in the ink, then it is gone. |
+| Anycast hop | instant | You jump ahead along your heading to a clear spot. The jump leaves a gap, not a trail. |
+| Route optimisation | 6 s | Turn rate rises to **170%**. |
+| Firewall | 6 s | Incoming attacks are discarded. |
+| Edge cache | 5 s | You see a short prediction of where the other curves are headed. |
+
+Speed multipliers stack and then clamp between 40% and 185%. Extra delay stacks up to 800 ms. Loss probabilities combine up to 70%. A second copy of the same effect refreshes its timer. A firewall does not block your own packets.
+
+## The pipe on your screen
+
+Every player has a live panel:
+
+- **RTT** — the round trip your browser just measured on a WebSocket ping, not including game impairments.
+- **Latency** — one-way RTT plus whatever the impairments are adding right now, including a bufferbloat queue as it fills.
+- **Jitter** — the spread of recent input delay, or half the jitter effect while it is on, whichever is larger.
+- **Loss** — the drop chance the server is applying.
+- **Input** — age of the steer command that actually moved you, plus one-way RTT.
+- **ΔQ** — a party-scale quality-attenuation figure. Lower is cleaner.
+
+```
+ΔQ ≈ one-way delay + 1.5 × jitter + 250 × loss
+```
+
+One-way delay here is transit plus the active impairment (the latency spike, the DDoS bump, or the current bufferbloat hold). The sparkline is effective latency over the last 10 seconds, sampled five times a second. A clean LAN keeps RTT small and flat. A latency spike leaves RTT alone and lifts the latency line by about 300 ms. That split is the point.
+
+## Running the party
+
+1. Start the server on a laptop plugged into the office network. Leave the terminal visible so you can read the PIN.
+2. Open `/screen` on the projector. The page shows the arena, tonight's board, a join URL and a QR code for whatever host you used to open it. Open it via the LAN IP, not `localhost`, or the QR code will point phones at themselves.
+3. Open `/host` on your phone. Enter the PIN.
+4. People join from `/`, pick a name, and get a colour.
+5. **Start round** when the room is in. Rounds return to the lobby on their own; start the next when you like.
+6. **End round** crowns whoever is ahead.
+7. **Drop packets** if a round is too quiet.
+8. **Reset tonight's scores** needs a second tap. It clears the JSON file too.
+
+If a phone sleeps, that curve keeps its last steer for 8 seconds and can still crash. Rejoin inside that window and you have the stick again. After that the curve is out and the trail remains until the round ends.
+
+`/screen?pin=4821` adds Start and Drop buttons on the projector. Don't put the PIN in a URL that ends up on the big screen if the room can see the address bar.
+
+## If the office Wi-Fi isolates clients
+
+Many guest networks stop phones from reaching a laptop. Use a phone hotspot with the laptop joined to it, or host the process somewhere that has a public URL.
+
+The app is one Node process: static files and WebSockets on the same port. Any host that allows WebSockets works. Set `PORT` from the platform and leave `npm start` as the start command.
+
+### Render
+
+1. Push this project to a Git repository and create a Render **Web Service**.
+2. Build command: `npm install`. Start command: `npm start`.
+3. Render sets `PORT`. WebSockets are supported.
+4. The free instance sleeps when idle, and its disk is ephemeral, so `data/leaderboard.json` disappears when the instance spins down. A paid disk mounted at `data/` keeps tonight's scores. Set `DATA_DIR` if you mount it somewhere else.
+
+### Fly.io
+
+```bash
+fly launch --no-deploy
+fly deploy
+```
+
+Use the generated `PORT`. Add a [volume](https://fly.io/docs/volumes/) mounted on `/data` and set `DATA_DIR=/data` if the scoreboard should outlive a restart. Without a volume, scores live only as long as the machine does.
+
+### Railway
+
+New project from the repo, start command `npm start`. Railway provides `PORT`. Attach a volume at `data/` for the same reason.
+
+On every host, set `HOST_PIN` to something you can remember. Open `/screen` and `/host` on the public URL. Phones do not need to be on the same network.
+
+## Tests
+
+```bash
+npm test
+```
+
+That runs:
+
+- collision: walls, trails, gaps, your own neck, the FEC shield, disconnect grace
+- scoring: survival, kill credit, last-alive bonus, timed win, and a leaderboard file that reloads after a new process
+- every impairment and fix, including the 300 ms queue, jitter wobble, dropped inputs, throttle, bufferbloat burst, DDoS, route tightness, firewall, anycast, and edge-cache prediction
+- a headless match: 15 WebSocket bots play three rounds, then a fresh server reads the same score file
+
+## How it stays in sync
+
+The server ticks at 30 Hz and owns positions, gaps, collisions, packets, and score. Clients send `{ steer: -1 | 0 | 1 }` and render what comes back. Impairment delay is a timestamp on the server's input queue, so a latency spike is a late turn, not a label.
+
+Snapshots are small deltas of new trail points, with a full trail every five seconds and whenever the ink is carved. A slow client skips frames and then gets a keyframe, so one bad phone does not pile up a burst for everyone else. Pings used for the RTT readout are separate from steering, which is why RTT can stay low while latency jumps.
+
+## Brand
+
+Colours were taken from [cujo.com](https://cujo.com) on 1 December 2026, not from the older teal device mark:
+
+- primary blue `#0002BE` (inline CSS on the homepage)
+- dark section `#0002C5`
+- logo ink `#253588` (`cujo-logo-main.svg`)
+- supporting blues `#27358A`, `#434593`, `#414695`
+- light surfaces `#EBEBFD`–`#E6E6F9`
+
+The marketing site is a light page. The arena is a dark field (`#07091A`) so fifteen trails read on a projector, with `#0002BE` / `#5B68FF` for the chrome. Player colours are a separate set of fifteen, chosen to stay apart on that field. Snow and a short string of status lamps are the Christmas; the type is the system UI stack so a locked-down LAN does not have to fetch fonts. The site itself uses DM Sans and DM Mono.
