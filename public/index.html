@@ -36,6 +36,16 @@
         <canvas id="snow" aria-hidden="true"></canvas>
         <div id="touch-left" class="touch left" aria-hidden="true"></div>
         <div id="touch-right" class="touch right" aria-hidden="true"></div>
+        <div id="status-strip" class="status-strip" aria-label="Your pipe">
+          <i id="strip-swatch" class="swatch"></i>
+          <b id="strip-score">0</b>
+          <div class="strip-stats">
+            <p><b id="strip-lat">—</b><span>latency</span></p>
+            <p><b id="strip-jit">—</b><span>jitter</span></p>
+            <p><b id="strip-loss">—</b><span>loss</span></p>
+          </div>
+          <div id="strip-effects" class="strip-effects"></div>
+        </div>
         <div id="banner" class="banner" hidden></div>
         <div id="toast" class="toast" aria-live="polite"></div>
         <button id="camera-toggle" class="camera-toggle" type="button" aria-pressed="true">Whole arena</button>
@@ -72,6 +82,11 @@
         </section>
       </aside>
       <div class="pads">
+        <div id="ready-bar" class="ready-bar" hidden>
+          <p id="ready-note">Anyone can start. Someone else can cancel.</p>
+          <button id="ready-start" class="primary" type="button">Start round</button>
+          <button id="ready-cancel" type="button" hidden>Not ready / Cancel</button>
+        </div>
         <button id="pad-left" type="button">← Left</button>
         <button id="pad-right" type="button">Right →</button>
         <p class="key-hint">Hold A / D or the arrow keys. Release to run straight. Gaps in the ink are the only way through.</p>
@@ -83,7 +98,7 @@
     <div class="card">
       <p class="overline">CUJO AI holiday party</p>
       <h2>Get on the wire</h2>
-      <p>Your curve leaves a trail. Trails and the walls are out. Packets on the field are impairments and fixes — you will see them move your own latency numbers.</p>
+      <p>Your curve leaves a trail. Trails and the walls are out. Coral packets hit someone else. Green ones help you. The gold one promises bandwidth and does nothing at all.</p>
       <label for="name">Name</label>
       <input id="name" name="name" type="text" maxlength="16" autocomplete="nickname" required placeholder="Your name">
       <p id="gate-err" class="err"></p>

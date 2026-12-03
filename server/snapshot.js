@@ -50,15 +50,20 @@ export function peekFull(game) {
 export function roundBoard(game) {
   const rows = game.players
     .filter((p) => p.inRound)
-    .map((p) => ({
-      id: p.id,
-      name: p.name,
-      color: p.color,
-      score: Math.round(p.roundScore),
-      kills: p.roundKills,
-      alive: p.alive,
-      deltaQ: publicPlayer(p, game).deltaQ,
-    }));
+    .map((p) => {
+      const view = publicPlayer(p, game);
+      return {
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        score: Math.round(p.roundScore),
+        kills: p.roundKills,
+        alive: p.alive,
+        deltaQ: view.deltaQ,
+        effects: view.effects,
+        shield: view.shield,
+      };
+    });
   rows.sort((a, b) => b.score - a.score || b.kills - a.kills || a.name.localeCompare(b.name));
   return rows.map((row, index) => ({ rank: index + 1, ...row }));
 }
@@ -99,8 +104,11 @@ export function sessionBoard(store, game) {
 export function buildState(game, store, viewer, frame) {
   const round = roundBoard(game);
   const session = sessionBoard(store, game);
-  const countdown =
-    game.phase === "countdown" ? Math.max(1, Math.ceil(game.countdownLeft / TICK_HZ)) : null;
+  const countdown = game.phase === "arming"
+    ? Math.max(1, Math.ceil(game.readyLeft / TICK_HZ))
+    : game.phase === "countdown"
+      ? Math.max(1, Math.ceil(game.countdownLeft / TICK_HZ))
+      : null;
   const winner = game.winnerId ? game.players.find((p) => p.id === game.winnerId) : null;
   const alive = game.players.filter((p) => p.alive).length;
   let hud = null;
@@ -126,6 +134,7 @@ export function buildState(game, store, viewer, frame) {
     phase: game.phase,
     round: game.round,
     countdown,
+    arming: game.phase === "arming" ? { id: game.readyById, name: game.readyByName } : null,
     announce: game.announceTicks > 0 ? "go" : null,
     roundLeftMs:
       game.phase === "playing"

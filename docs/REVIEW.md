@@ -1,6 +1,6 @@
 # Round Trip — party review
 
-> **Addressed since this review:** C1 (phone chase camera, minimap, edge marks, one-tap full-arena toggle remembered on the phone, landscape HUD no longer stacked into the short side), C2 (spawns face the centre with clearance past protection), and Bjørn's camera toggle. Trails now start at a limited length and grow through the round. The findings below are the original review.
+> **Addressed since this review:** C1 (phone chase camera, minimap, edge marks, one-tap full-arena toggle remembered on the phone, landscape HUD no longer stacked into the short side), C2 (spawns sit in two outward-facing columns so a straight opening misses both the walls and the other worms), and Bjørn's camera toggle. Trails now start at a limited length and grow through the round. The findings below are the original review.
 
 Review of `main` as of this writing (the soundtrack work was left alone). No application code was changed. `npm test` is 23/23 after `npm install` (Node v22.23.4). The first run in this environment failed only because `ws` was not installed yet. Probes below were throwaway scripts outside the repo. Each finding is marked **Verified** or **Suspected**.
 

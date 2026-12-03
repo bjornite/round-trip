@@ -16,6 +16,8 @@ import {
   enqueueInput,
   forceEnd,
   reconnectPlayer,
+  cancelReady,
+  requestReady,
   spawnBurst,
   startRound,
   step,
@@ -112,6 +114,11 @@ export function start(options = {}) {
       });
       return;
     }
+    if (msg.type === "ready" && client.player) {
+      if (msg.action === "cancel") cancelReady(game, client.player);
+      else requestReady(game, client.player);
+      return;
+    }
     if (msg.type === "admin") {
       if (!pinOk(pin, msg.pin)) {
         send(client.ws, { type: "error", message: "That host PIN doesn't match." });
@@ -166,7 +173,9 @@ export function start(options = {}) {
     if (!player) player = addPlayer(game, { token, name });
     else {
       reconnectPlayer(player);
-      if (game.phase === "lobby" || game.phase === "ended") player.waiting = false;
+      if (game.phase === "lobby" || game.phase === "ended" || game.phase === "arming") {
+        player.waiting = false;
+      }
     }
     if (player.socket && player.socket !== client.ws) {
       try { player.socket.close(4000, "replaced"); } catch { /* ignore */ }

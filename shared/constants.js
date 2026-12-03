@@ -29,18 +29,37 @@ export const PICKUP_POINTS = 40;
 export const LATENCY_MS = 300;
 export const JITTER_MAX_MS = 220;
 export const LOSS_P = 0.32;
-export const THROTTLE_MUL = 0.62;
 export const BLOAT_HOLD_MS = 450;
 export const BLOAT_MAX_RAD = 2.3;
 export const DDOS_LATENCY_MS = 100;
 export const DDOS_LOSS = 0.12;
-export const DDOS_SPEED = 0.88;
-export const QOS_MUL = 1.42;
+/** Debuff: faster is harder to thread. */
+export const DDOS_SPEED = 1.28;
+/** Debuff: wider, clumsier corners. */
+export const DDOS_TURN = 0.72;
+/** Buff: slower gives more time to steer. */
+export const QOS_MUL = 0.66;
+/** Debuff on the nearest opponent: a speed-up. */
+export const OVERCLOCK_MUL = 1.48;
+/** Debuff: turn rate drops, so the turn radius grows. */
+export const DRIFT_MUL = 0.55;
+/** Buff: sharper corners. */
 export const ROUTE_MUL = 1.7;
+export const TURN_MIN = 0.4;
+export const TURN_MAX = 2.2;
 export const SPEED_MIN = 0.4;
 export const SPEED_MAX = 1.85;
 export const LATENCY_CAP_MS = 800;
 export const LOSS_CAP = 0.7;
+/** Instant trail cut. 0.55 keeps just over half the ink. */
+export const TRIM_KEEP = 0.55;
+export const HOLE_TICKS = 22;
+export const GHOST_MS = 3200;
+export const BANDWIDTH_MS = 2200;
+/** Straight-line opening that spawn headings must survive. */
+export const SPAWN_SAFE_SECONDS = 3;
+/** Player-started countdown before the round's own 3-2-1. */
+export const READY_SECONDS = 10;
 
 export const RECONNECT_GRACE_MS = 8000;
 export const SLOT_HOLD_MS = 120000;
@@ -93,62 +112,102 @@ export const PLAYER_COLORS = Object.freeze([
   "#D2B0FF",
 ]);
 
+/**
+ * Attacks hamper someone else (faster, wider turns, late or lost steering).
+ * Buffs make the picker easier to survive with (slower, sharper, ghost, gap,
+ * shorter ink, shield). Bandwidth is a joke: it looks valuable and does nothing.
+ */
 export const EFFECTS = Object.freeze({
   latency: {
     name: "Latency spike",
     short: "LAT",
     attack: true,
     ms: 5000,
-    summary: "The victim's steering is delayed by an extra 300 ms.",
+    summary: "Hits the nearest other player. Their steering waits an extra 300 ms.",
   },
   jitter: {
     name: "Jitter",
     short: "JIT",
     attack: true,
     ms: 5000,
-    summary: "Each input waits a random 0–220 ms, and the heading wobbles.",
+    summary: "Hits the nearest other player. Each input waits a random 0–220 ms, and the heading wobbles.",
   },
   loss: {
     name: "Packet loss",
     short: "LOSS",
     attack: true,
     ms: 5000,
-    summary: "About a third of steering packets are dropped, and some ticks go straight.",
+    summary: "Hits the nearest other player. About a third of steering packets drop, and some ticks run straight.",
   },
-  throttle: {
-    name: "Bandwidth throttle",
-    short: "BW",
+  overclock: {
+    name: "Line rate",
+    short: "FAST",
     attack: true,
     ms: 5000,
-    summary: "The victim's speed drops to 62%.",
+    summary: "Hits the nearest other player. Speed rises to 148%, which is harder to thread.",
+  },
+  drift: {
+    name: "Route flap",
+    short: "WIDE",
+    attack: true,
+    ms: 5000,
+    summary: "Hits the nearest other player. Turn rate falls to 55%, so corners get wide and clumsy.",
   },
   bloat: {
     name: "Bufferbloat",
     short: "BLO",
     attack: true,
     ms: 6000,
-    summary: "Inputs queue for ~450 ms, then the stored turn hits in one burst.",
+    summary: "Hits the nearest other player. Inputs queue for ~450 ms, then the stored turn hits in one burst.",
   },
   ddos: {
     name: "DDoS",
     short: "DDOS",
     attack: true,
     ms: 4500,
-    summary: "Everyone else gets +100 ms, 12% loss, and 88% speed. You don't.",
+    summary: "Everyone else gets +100 ms, 12% loss, 128% speed and 72% turn rate. You don't.",
   },
   qos: {
-    name: "QoS fast lane",
-    short: "QoS",
+    name: "Traffic shaping",
+    short: "SLOW",
     attack: false,
     ms: 5000,
-    summary: "Your speed rises to 142%.",
+    summary: "Your speed drops to 66%. More time to steer between the trails.",
+  },
+  route: {
+    name: "Route optimisation",
+    short: "RTE",
+    attack: false,
+    ms: 6000,
+    summary: "Your turn rate rises to 170%. Corners get sharper.",
+  },
+  ghost: {
+    name: "GRE tunnel",
+    short: "GHOST",
+    attack: false,
+    ms: GHOST_MS,
+    summary: "For a few seconds you pass through trails. Walls still stop you.",
+  },
+  trim: {
+    name: "TTL trim",
+    short: "TRIM",
+    attack: false,
+    ms: 1600,
+    summary: "Your own trail is cut to 55% of its length, right now.",
+  },
+  hole: {
+    name: "Null route",
+    short: "GAP",
+    attack: false,
+    ms: Math.round((HOLE_TICKS * 1000) / TICK_HZ),
+    summary: "A long gap opens in your trail immediately.",
   },
   fec: {
     name: "FEC shield",
     short: "FEC",
     attack: false,
     ms: 0,
-    summary: "Forward error correction. You survive the next crash, then the shield is spent.",
+    summary: "You survive the next crash. The shield shoves you clear, then it is gone.",
   },
   teleport: {
     name: "Anycast hop",
@@ -156,13 +215,6 @@ export const EFFECTS = Object.freeze({
     attack: false,
     ms: 0,
     summary: "You jump ahead along your heading to a clear spot. The hop leaves no trail.",
-  },
-  route: {
-    name: "Route optimisation",
-    short: "RTE",
-    attack: false,
-    ms: 6000,
-    summary: "Your turn rate rises to 170% — tighter corners.",
   },
   firewall: {
     name: "Firewall",
@@ -177,6 +229,14 @@ export const EFFECTS = Object.freeze({
     attack: false,
     ms: 5000,
     summary: "For a few seconds you can see where the other curves are headed.",
+  },
+  bandwidth: {
+    name: "Bandwidth",
+    short: "1G",
+    attack: false,
+    joke: true,
+    ms: BANDWIDTH_MS,
+    summary: "A gold +1000 Mbps pickup. It changes nothing: not speed, turning, trail, score, or the pipe numbers.",
   },
 });
 

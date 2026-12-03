@@ -247,6 +247,7 @@ test("cue tempos and the three arrangements", () => {
 
 test("selectCue follows phase and the alive count", () => {
   assert.deepEqual(selectCue({ phase: "lobby" }), { id: "lobby", intensity: 0.4 });
+  assert.equal(selectCue({ phase: "arming", alive: 0, players: [] }).id, "round");
   assert.equal(selectCue({}).id, "lobby");
   assert.equal(selectCue({ phase: "ended", winner: { name: "Ada" } }).id, "sting");
 
@@ -282,7 +283,7 @@ test("impairment ids map to one short musical degradation", () => {
     bloat: "muffleBurst",
     ddos: "bitcrush",
   });
-  for (const id of ["throttle", "qos", "fec", "teleport", "route", "firewall", "edge"]) {
+  for (const id of ["overclock", "drift", "qos", "fec", "teleport", "route", "firewall", "edge", "ghost", "trim", "hole", "bandwidth"]) {
     assert.equal(IMPAIRMENT_EFFECTS[id], undefined);
   }
 
@@ -291,7 +292,7 @@ test("impairment ids map to one short musical degradation", () => {
   assert.deepEqual(newImpairmentEffects(prev, latency), ["tapeStop"]);
   assert.deepEqual(newImpairmentEffects(latency, latency), []);
 
-  const mixed = ["p2:jitter", "p3:ddos", "p4:qos", "p5:throttle"];
+  const mixed = ["p2:jitter", "p3:ddos", "p4:qos", "p5:overclock"];
   assert.deepEqual(newImpairmentEffects(latency, [...latency, ...mixed]), ["bitcrush", "pitchWobble"]);
 
   const crowd = Array.from({ length: 14 }, (_, i) => `p${i}:ddos`);
@@ -338,7 +339,7 @@ test("player sfx is personal: pickup, hit, and crash", () => {
       events: [],
       name: "Sam",
       prevEffects: [],
-      effects: [{ id: "throttle" }, { id: "firewall" }],
+      effects: [{ id: "overclock" }, { id: "firewall" }],
     }),
     ["hit"],
   );
@@ -350,6 +351,15 @@ test("player sfx is personal: pickup, hit, and crash", () => {
       effects: [{ id: "loss" }],
     }),
     ["hit"],
+  );
+  assert.deepEqual(
+    playerSfx({
+      events: ["Sam took Bandwidth · +1000 Mbps!"],
+      name: "Sam",
+      prevEffects: [],
+      effects: [{ id: "bandwidth" }],
+    }),
+    ["jackpot"],
   );
 });
 

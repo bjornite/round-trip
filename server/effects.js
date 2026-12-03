@@ -3,17 +3,21 @@ import {
   DDOS_LATENCY_MS,
   DDOS_LOSS,
   DDOS_SPEED,
+  DDOS_TURN,
+  DRIFT_MUL,
   EFFECTS,
   JITTER_MAX_MS,
   LATENCY_CAP_MS,
   LATENCY_MS,
   LOSS_CAP,
   LOSS_P,
+  OVERCLOCK_MUL,
   QOS_MUL,
   ROUTE_MUL,
   SPEED_MAX,
   SPEED_MIN,
-  THROTTLE_MUL,
+  TURN_MAX,
+  TURN_MIN,
 } from "../shared/constants.js";
 
 export function liveEffects(player, now) {
@@ -53,15 +57,25 @@ export function lossProb(player, now) {
 export function speedMul(player, now) {
   let m = 1;
   for (const e of liveEffects(player, now)) {
-    if (e.id === "throttle") m *= THROTTLE_MUL;
     if (e.id === "qos") m *= QOS_MUL;
+    if (e.id === "overclock") m *= OVERCLOCK_MUL;
     if (e.id === "ddos") m *= DDOS_SPEED;
   }
   return Math.min(SPEED_MAX, Math.max(SPEED_MIN, m));
 }
 
 export function turnMul(player, now) {
-  return hasEffect(player, now, "route") ? ROUTE_MUL : 1;
+  let m = 1;
+  for (const e of liveEffects(player, now)) {
+    if (e.id === "route") m *= ROUTE_MUL;
+    if (e.id === "drift") m *= DRIFT_MUL;
+    if (e.id === "ddos") m *= DDOS_TURN;
+  }
+  return Math.min(TURN_MAX, Math.max(TURN_MIN, m));
+}
+
+export function hasGhost(player, now) {
+  return hasEffect(player, now, "ghost");
 }
 
 export function hasFirewall(player, now) {

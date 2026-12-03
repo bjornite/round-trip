@@ -7,6 +7,7 @@ import {
   EFFECTS,
   EFFECT_IDS,
   HEAD_RADIUS,
+  HOLE_TICKS,
   KILL_POINTS,
   MAX_PICKUPS,
   NECK_TICKS,
@@ -15,9 +16,11 @@ import {
   PICKUP_RADIUS,
   PLAYER_COLORS,
   PREDICT_MS,
+  READY_SECONDS,
   RECONNECT_GRACE_MS,
   SLOT_HOLD_MS,
   SPAWN_GRACE_TICKS,
+  SPAWN_SAFE_SECONDS,
   SURVIVAL_PER_SEC,
   TELEPORT_DIST,
   TICK_HZ,
@@ -26,9 +29,9 @@ import {
   TRAIL_PICKUP_BONUS,
   TRAIL_RADIUS,
   TRAIL_START_LEN,
+  TRIM_KEEP,
   WIN_BONUS,
   nowFromTick,
-  spawnClearancePx,
 } from "../shared/constants.js";
 import {
   addedLatency,
@@ -36,6 +39,7 @@ import {
   hasBloat,
   hasEdge,
   hasFirewall,
+  hasGhost,
   hasJitter,
   jitterMax,
   lossProb,
@@ -60,6 +64,7 @@ export function createGame(options = {}) {
     pickupsOn: options.pickups !== false,
     roundLimitMs: options.roundLimitMs ?? 90000,
     countdownTicks: options.countdownTicks ?? 3 * TICK_HZ,
+    readyTicks: options.readyTicks ?? READY_SECONDS * TICK_HZ,
     endTicks: options.endTicks ?? 6 * TICK_HZ,
     phase: "lobby",
     tick: 0,
@@ -67,6 +72,9 @@ export function createGame(options = {}) {
     round: 0,
     roundStartMs: 0,
     countdownLeft: 0,
+    readyLeft: 0,
+    readyById: null,
+    readyByName: null,
     endLeft: 0,
     announceTicks: 0,
     starters: 0,
@@ -116,6 +124,7 @@ export function addPlayer(game, { id, token, name }) {
     armed: false,
     breakNext: true,
     gapCd: 90,
+    holeTicks: 0,
     roundScore: 0,
     roundKills: 0,
     livedTicks: 0,
@@ -226,6 +235,7 @@ function resetBody(player, spot) {
   player.drawing = false;
   player.armed = false;
   player.breakNext = true;
+  player.holeTicks = 0;
   player.roundScore = 0;
   player.roundKills = 0;
   player.livedTicks = 0;
@@ -243,27 +253,43 @@ function resetBody(player, spot) {
 }
 
 /**
- * Even ring, rotated by the round's RNG, every worm aimed at the centre.
- * The radius is the straight clearance (protection travel plus margin) plus
- * a gap so those inward paths have not met yet. Driving straight therefore
- * stays clear of the wall and of every other worm past the moment protection ends.
+ * Two columns, headings pointing out the long way (left column faces west,
+ * right column faces east). Straight lines therefore leave the arena through
+ * open side-wall distance and never cross the other column. A seeded vertical
+ * shift keeps rounds from looking identical without closing the gaps.
  */
 function spawnSpots(game, n) {
-  const cx = ARENA.w / 2;
-  const cy = ARENA.h / 2;
-  const travel = spawnClearancePx();
-  const maxR = Math.min(cx, cy) - 40;
-  const radius = Math.min(maxR, travel + 80);
-  const spin = game.rng() * Math.PI * 2;
+  const travel = BASE_SPEED * SPAWN_SAFE_SECONDS;
+  const inset = travel + HEAD_RADIUS + 28;
+  const leftX = inset;
+  const rightX = ARENA.w - inset;
+  const yMargin = 120;
+  const spin = game.rng();
+  const flip = spin >= 0.5;
+  const heavy = Math.ceil(n / 2);
+  const light = n - heavy;
+  const leftCount = flip ? light : heavy;
+  const rightCount = n - leftCount;
+  return [
+    ...spawnColumn(leftCount, leftX, Math.PI, yMargin, spin),
+    ...spawnColumn(rightCount, rightX, 0, yMargin, spin),
+  ];
+}
+
+function spawnColumn(count, x, angle, yMargin, spin) {
+  if (count <= 0) return [];
+  const usable = ARENA.h - yMargin * 2;
+  const shift = (spin - 0.5) * 24;
+  if (count === 1) {
+    return [{ x, y: clamp(ARENA.h / 2 + shift, yMargin, ARENA.h - yMargin), angle }];
+  }
+  const step = usable / (count - 1);
   const spots = [];
-  for (let i = 0; i < n; i++) {
-    const theta = spin + (i * Math.PI * 2) / n;
-    const x = cx + Math.cos(theta) * radius;
-    const y = cy + Math.sin(theta) * radius;
+  for (let i = 0; i < count; i++) {
     spots.push({
       x,
-      y,
-      angle: Math.atan2(cy - y, cx - x),
+      y: clamp(yMargin + step * i + shift, HEAD_RADIUS + 48, ARENA.h - HEAD_RADIUS - 48),
+      angle,
     });
   }
   return spots;
@@ -304,6 +330,22 @@ export function step(game) {
 
   if (game.phase === "lobby") {
     evictIdle(game);
+    return;
+  }
+
+  if (game.phase === "arming") {
+    evictIdle(game);
+    if (!game.players.some((p) => p.connected)) {
+      game.readyLeft = 0;
+      game.readyById = null;
+      game.readyByName = null;
+      enterLobby(game);
+      return;
+    }
+    game.readyLeft -= 1;
+    if (game.readyLeft <= 0) {
+      if (!startRound(game)) enterLobby(game);
+    }
     return;
   }
 
@@ -366,7 +408,7 @@ export function step(game) {
           eliminate(game, player, "wall", null);
           continue;
         }
-      } else {
+      } else if (!hasGhost(player, game.nowMs)) {
         const hit = trailHit(game, player);
         if (hit) {
           if (player.shield) recover(game, player);
@@ -486,6 +528,12 @@ function movePlayer(game, player, steer) {
 }
 
 function updateGap(game, player) {
+  if (player.holeTicks > 0) {
+    player.holeTicks -= 1;
+    player.drawing = false;
+    player.breakNext = true;
+    return;
+  }
   if (!game.gaps) {
     player.drawing = true;
     return;
@@ -705,8 +753,11 @@ function collectPickups(game, player) {
     const dy = pickup.y - player.y;
     if (dx * dx + dy * dy > (PICKUP_RADIUS + HEAD_RADIUS) ** 2) continue;
     game.pickups.splice(i, 1);
-    player.roundScore += PICKUP_POINTS;
-    player.trailBudget = Math.min(TRAIL_MAX_LEN, player.trailBudget + TRAIL_PICKUP_BONUS);
+    const joke = !!EFFECTS[pickup.kind]?.joke;
+    if (!joke) {
+      player.roundScore += PICKUP_POINTS;
+      player.trailBudget = Math.min(TRAIL_MAX_LEN, player.trailBudget + TRAIL_PICKUP_BONUS);
+    }
     applyPickup(game, player, pickup.kind);
   }
 }
@@ -716,7 +767,10 @@ export function applyPickup(game, player, kind) {
     let hits = 0;
     for (const other of game.players) {
       if (other.id === player.id || !other.alive) continue;
-      if (give(game, other, "ddos", player)) hits += 1;
+      if (give(game, other, "ddos", player)) {
+        hits += 1;
+        pushEvent(game, { type: "attack", name: other.name, id: "ddos", src: player.name });
+      }
     }
     pushEvent(game, { type: "ddos", name: player.name, hit: hits > 0 });
     return;
@@ -754,6 +808,12 @@ export function give(game, player, id, source) {
     pushEvent(game, { type: "buff", name: player.name, id, src: source?.name || null });
     return true;
   }
+  if (id === "trim") shortenTrail(game, player);
+  if (id === "hole") {
+    player.drawing = false;
+    player.breakNext = true;
+    player.holeTicks = HOLE_TICKS;
+  }
   const until = game.nowMs + spec.ms;
   const existing = player.effects.find((e) => e.id === id);
   if (existing) {
@@ -761,6 +821,10 @@ export function give(game, player, id, source) {
     existing.sourceName = source?.name || null;
   } else {
     player.effects.push({ id, until, sourceName: source?.name || null });
+  }
+  if (spec.joke) {
+    pushEvent(game, { type: "joke", name: player.name, id });
+    return true;
   }
   if (id !== "ddos") {
     const type = spec.attack ? "attack" : "buff";
@@ -772,6 +836,15 @@ export function give(game, player, id, source) {
     });
   }
   return true;
+}
+
+function shortenTrail(game, player) {
+  const basis = player.inkLen > 1 ? player.inkLen : player.trailBudget;
+  const target = Math.max(70, basis * TRIM_KEEP);
+  player.trailBudget = Math.min(player.trailBudget, target);
+  trimInk(game, player);
+  publishInk(player);
+  game.epoch += 1;
 }
 
 function nearestEnemy(game, player) {
@@ -816,6 +889,7 @@ function placeHop(player, x, y) {
   player.drawing = false;
   player.breakNext = true;
   player.gapCd = 8;
+  player.holeTicks = 0;
   player.iframes = Math.max(player.iframes, 6);
 }
 
@@ -827,15 +901,20 @@ const PICKUP_WEIGHTS = [
   ["latency", 3],
   ["jitter", 3],
   ["loss", 3],
-  ["throttle", 3],
+  ["overclock", 3],
+  ["drift", 3],
   ["bloat", 2],
   ["ddos", 2],
   ["qos", 3],
+  ["route", 3],
+  ["ghost", 2],
+  ["trim", 2],
+  ["hole", 2],
   ["fec", 2],
   ["teleport", 2],
-  ["route", 3],
   ["firewall", 2],
   ["edge", 2],
+  ["bandwidth", 3],
 ];
 
 function maybeSpawnPickups(game) {
@@ -913,7 +992,44 @@ export function endRound(game, reason, winner) {
   });
 }
 
+export function requestReady(game, player) {
+  if (!player?.connected) return { ok: false, reason: "offline" };
+  if (game.phase === "playing" || game.phase === "countdown" || game.phase === "arming") {
+    return { ok: false, reason: "busy" };
+  }
+  if (game.phase !== "lobby" && game.phase !== "ended") return { ok: false, reason: "busy" };
+  const roster = game.players.filter((p) => p.connected);
+  if (!roster.length) return { ok: false, reason: "empty" };
+  game.phase = "arming";
+  game.readyLeft = game.readyTicks;
+  game.readyById = player.id;
+  game.readyByName = player.name;
+  pushEvent(game, { type: "arming", name: player.name, seconds: Math.round(game.readyTicks / TICK_HZ) });
+  return { ok: true };
+}
+
+export function cancelReady(game, player) {
+  if (game.phase !== "arming") return { ok: false, reason: "idle" };
+  if (!player?.connected) return { ok: false, reason: "offline" };
+  if (player.id === game.readyById) return { ok: false, reason: "self" };
+  const name = player.name;
+  game.readyLeft = 0;
+  game.readyById = null;
+  game.readyByName = null;
+  enterLobby(game);
+  pushEvent(game, { type: "arm-cancel", name });
+  return { ok: true, name };
+}
+
 export function forceEnd(game) {
+  if (game.phase === "arming") {
+    game.readyLeft = 0;
+    game.readyById = null;
+    game.readyByName = null;
+    enterLobby(game);
+    pushEvent(game, { type: "arm-cancel", name: "Host" });
+    return;
+  }
   if (game.phase === "countdown") {
     game.round = Math.max(0, game.round - 1);
     enterLobby(game);
@@ -968,8 +1084,16 @@ function pushEvent(game, event) {
 export function eventText(event) {
   const spec = event.id ? EFFECTS[event.id] : null;
   switch (event.type) {
+    case "arming":
+      return `${event.name} started the countdown`;
+    case "arm-cancel":
+      return event.name === "Host"
+        ? "Host cancelled the countdown"
+        : `${event.name} isn't ready — countdown cancelled`;
     case "countdown":
-      return `Round ${event.round} is arming`;
+      return `Round ${event.round} · 3…2…1`;
+    case "joke":
+      return `${event.name} took Bandwidth · +1000 Mbps!`;
     case "go":
       return `Round ${event.round} is live`;
     case "out":
@@ -1090,7 +1214,11 @@ export function publicPlayer(player, game) {
     roundScore: Math.round(player.roundScore),
     kills: player.roundKills,
     deltaQ: qualityAttenuation(player, game.nowMs),
-    effects: effectChips(player, game.nowMs).map((e) => ({ id: e.id, ms: e.ms })),
+    effects: effectChips(player, game.nowMs).map((e) => ({
+      id: e.id,
+      ms: e.ms,
+      from: e.from,
+    })),
     deathX: player.deathX == null ? null : Math.round(player.deathX),
     deathY: player.deathY == null ? null : Math.round(player.deathY),
   };

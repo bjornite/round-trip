@@ -2,7 +2,7 @@
 
 A browser party game for a CUJO AI office Christmas party. Everyone steers a curve that leaves a trail. Touch a trail or the wall and you are out. Last one alive takes the round.
 
-It plays like *Achtung, die Kurve!* with a slither of collectible packets. The packets are network impairments and fixes, and they are real: the server delays, drops, slows, or bursts your steering. Your phone shows the numbers move.
+It plays like *Achtung, die Kurve!* with a slither of collectible packets. Attacks really do delay, drop, speed up, or widen somebody else's steering. Buffs slow you down, sharpen your turn, or let you slip through ink. One gold packet only pretends to. Your phone shows the numbers, and the worm glows while an effect is on.
 
 About fifteen people can share one arena on the office Wi-Fi.
 
@@ -48,43 +48,63 @@ Join with a name. You keep a colour for the session. Leave and come back on the 
 | Each second you survive | 10 |
 | Someone dies on your trail | 100 |
 | You are the last one alive, or ahead when time runs out | 250 |
-| Picking up a packet | 40 |
+| Picking up a real packet | 40 |
 
-A round lasts until one player is left, or 90 seconds, whichever comes first. Crashing into your own trail does not pay anyone. Walls do not either. The **this round** list is the live round. **Tonight** adds every finished round and is written to `data/leaderboard.json`, so a server restart keeps the session.
+A round lasts until one player is left, or 90 seconds, whichever comes first. Crashing into your own trail does not pay anyone. Walls do not either. The **this round** list is the live round. **Tonight** adds every finished round and is written to `data/leaderboard.json`, so a server restart keeps the session. The gold Bandwidth packet pays nothing and adds no ink.
+
+## Starting a round
+
+Anyone in the room can start. On a phone, **Start round** opens a 10 second countdown on every phone and on the projector. Any *other* player can tap **Not ready / Cancel**, and the room sees who cancelled. When the 10 seconds finish, the usual 3-2-1 plays and the round starts on its own. The same button is there between rounds, under the scoreboard.
+
+The host desk and `/screen?pin=` can still start immediately. That skips the 10 second wait. **End round** on the host desk also cancels a countdown that is already running.
 
 ## Packets
 
-Packets spawn on the field during a round. Coral ones are attacks and hit the nearest living opponent. Blue ones help you. DDoS hits everyone except you.
+Packets spawn on the field during a round. Coral ones are attacks and hit the nearest living opponent. Green ones help the player who picks them up. The gold one is a joke. DDoS hits everyone except you.
 
-The effects are applied on the server, to that player's input queue and movement. The client only sends a steer value.
+In this game, slower and sharper is easier. Faster and wider gets you killed. Buffs are the helpful direction. Attacks are the harmful one, aimed at somebody else. A red/purple glow on a worm is a debuff. A green/cyan glow is a buff.
 
-### Attacks
+The effects are applied on the server, to that player's input queue and movement. The client only sends a steer value. Bandwidth is the exception: the server records it and then changes nothing.
 
-| Packet | Lasts | What the server does |
-| --- | --- | --- |
-| Latency spike | 5 s | Steering waits an extra **300 ms** before it is applied. |
-| Jitter | 5 s | Each input waits a random **0–220 ms**, and the heading wobbles. |
-| Packet loss | 5 s | About **32%** of steering packets are dropped, and some ticks ignore the stick so you run straight. |
-| Bandwidth throttle | 5 s | Speed falls to **62%**. |
-| Bufferbloat | 6 s | Inputs sit in a queue for about **450 ms**, then the stored turn is applied in one burst (capped so it is a whip, not a spin). |
-| DDoS | 4.5 s | Everyone else gets **+100 ms**, **12%** loss and **88%** speed. You do not. |
+### Attacks (someone else)
 
-### Fixes
+| Packet | Who | Lasts | What it actually does |
+| --- | --- | --- | --- |
+| Latency spike | Nearest opponent | 5 s | Steering waits an extra **300 ms**. |
+| Jitter | Nearest opponent | 5 s | Each input waits a random **0–220 ms**, and the heading wobbles. |
+| Packet loss | Nearest opponent | 5 s | About **32%** of steering packets are dropped, and some ticks run straight. |
+| Line rate | Nearest opponent | 5 s | Speed rises to **148%**. Harder to thread. |
+| Route flap | Nearest opponent | 5 s | Turn rate falls to **55%**. Corners get wide and clumsy. |
+| Bufferbloat | Nearest opponent | 6 s | Inputs sit in a queue for about **450 ms**, then the stored turn hits in one burst (capped so it is a whip, not a spin). |
+| DDoS | Everyone else | 4.5 s | **+100 ms**, **12%** loss, **128%** speed and **72%** turn rate. You are spared. |
 
-| Packet | Lasts | What the server does |
-| --- | --- | --- |
-| QoS fast lane | 5 s | Speed rises to **142%**. |
-| FEC shield | until it pops | You survive the next crash. The shield shoves you back and cuts a hole in the ink, then it is gone. |
-| Anycast hop | instant | You jump ahead along your heading to a clear spot. The jump leaves a gap, not a trail. |
-| Route optimisation | 6 s | Turn rate rises to **170%**. |
-| Firewall | 6 s | Incoming attacks are discarded. |
-| Edge cache | 5 s | You see a short prediction of where the other curves are headed. |
+### Buffs (you)
 
-Speed multipliers stack and then clamp between 40% and 185%. Extra delay stacks up to 800 ms. Loss probabilities combine up to 70%. A second copy of the same effect refreshes its timer. A firewall does not block your own packets.
+| Packet | Who | Lasts | What it actually does |
+| --- | --- | --- | --- |
+| Traffic shaping | You | 5 s | Speed drops to **66%**. More time to steer. |
+| Route optimisation | You | 6 s | Turn rate rises to **170%**. Sharper corners. |
+| GRE tunnel | You | 3.2 s | You pass through trails. Walls still stop you. |
+| TTL trim | You | instant | Your own trail is cut to **55%** of its length. |
+| Null route | You | ~0.7 s | A long gap opens in your trail immediately. |
+| FEC shield | You | until it pops | You survive the next crash. The shield shoves you clear and cuts a hole in the ink. |
+| Anycast hop | You | instant | You jump ahead along your heading to a clear spot. The hop leaves no trail. |
+| Firewall | You | 6 s | Incoming attacks are discarded. |
+| Edge cache | You | 5 s | You see a short prediction of where the other curves are headed. |
+
+### Joke
+
+| Packet | Who | Lasts | What it actually does |
+| --- | --- | --- | --- |
+| Bandwidth | You | 2.2 s of sparkle | A gold **+1000 Mbps** pickup. No change to speed, turning, trail length, score, latency, jitter, loss, or ΔQ. A moment later the toast admits that bandwidth doesn't fix latency. |
+
+Speed multipliers stack and then clamp between 40% and 185%. Turn multipliers stack between 40% and 220%. Extra delay stacks up to 800 ms. Loss probabilities combine up to 70%. A second copy of the same effect refreshes its timer. A firewall does not block your own packets.
 
 ## The pipe on your screen
 
-Every player has a live panel:
+On a phone the live numbers sit in a strip across the top of the arena: latency, jitter, loss, and each active effect as a large icon with a countdown ring. Green/cyan is a buff, purple is a debuff, gold is the bandwidth joke. The side panel still has the sparkline and the full set of figures on a wide screen. It is tucked away on a phone so the arena can have the room.
+
+The projector draws the same effects on the worm (a coloured aura) and as a short badge beside the name, both on the curve and in the round list.
 
 - **RTT** — the round trip your browser just measured on a WebSocket ping, not including game impairments.
 - **Latency** — one-way RTT plus whatever the impairments are adding right now, including a bufferbloat queue as it fills.
@@ -105,7 +125,7 @@ One-way delay here is transit plus the active impairment (the latency spike, the
 2. Open `/screen` on the projector. The page shows the arena, tonight's board, a join URL and a QR code for whatever host you used to open it. Open it via the LAN IP, not `localhost`, or the QR code will point phones at themselves.
 3. Open `/host` on your phone. Enter the PIN.
 4. People join from `/`, pick a name, and get a colour.
-5. **Start round** when the room is in. Rounds return to the lobby on their own; start the next when you like.
+5. People tap **Start round** on their phones, or you tap it on the host desk. Rounds return to the lobby on their own; start the next when you like.
 6. **End round** crowns whoever is ahead.
 7. **Drop packets** if a round is too quiet.
 8. **Reset tonight's scores** needs a second tap. It clears the JSON file too.
@@ -170,7 +190,7 @@ Attacks degrade the music for under a second, on the projector when anyone is hi
 | Bufferbloat | The mix muffles, then opens in a short burst |
 | DDoS | A bitcrushed patch |
 
-QoS, the shield, and the other fixes leave the score alone. A fresh copy of the same impairment can glitch again; a DDoS that tags the whole field is one crush, not fifteen.
+Buffs leave the score alone. Picking up Bandwidth plays a brighter sting on that phone and then nothing else. A fresh copy of the same impairment can glitch again; a DDoS that tags the whole field is one crush, not fifteen.
 
 To bounce a demo without playing the game, render about twenty seconds of each cue (and a round with the five glitches) through headless Chrome:
 
@@ -190,7 +210,9 @@ That runs:
 
 - collision: walls, trails, gaps, your own neck, the FEC shield, disconnect grace
 - scoring: survival, kill credit, last-alive bonus, timed win, and a leaderboard file that reloads after a new process
-- every impairment and fix, including the 300 ms queue, jitter wobble, dropped inputs, throttle, bufferbloat burst, DDoS, route tightness, firewall, anycast, and edge-cache prediction
+- every impairment and fix, including the 300 ms queue, jitter wobble, dropped inputs, line-rate speed-up, route-flap wide turns, traffic-shaping slowdown, bufferbloat burst, DDoS, sharper turns, ghosting, trail trim, forced gaps, firewall, anycast, edge-cache prediction, and a bandwidth pickup that changes nothing
+- spawn headings for 2 to 20 players: straight for the first 3 seconds, nobody hits a wall and no two opening paths meet
+- the player countdown: a 10 second arm, a cancel that names who was not ready, a start from the scoreboard, and a host start that still skips the wait
 - a headless match: 15 WebSocket bots play three rounds, then a fresh server reads the same score file
 - soundtrack: which cue plays for each phase, how intensity follows the alive count, which impairment maps to which glitch, and a mocked AudioContext that schedules notes off the render loop
 

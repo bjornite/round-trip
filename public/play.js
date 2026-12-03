@@ -1,6 +1,7 @@
 import { attachSoundtrack } from "/audio/controller.js";
 import { stepCamera } from "/shared/camera.js";
 import { ARENA, EFFECTS } from "/shared/constants.js";
+import { pickToast } from "/shared/toasts.js";
 import { createWorld, drawArena, fillScores, playerFocus } from "/render.js";
 import { startSnow } from "/snow.js";
 
@@ -26,6 +27,7 @@ let seq = 0;
 let lastSteer = null;
 let lastSent = 0;
 let toastTimer = 0;
+let toastFollow = 0;
 const keys = { left: false, right: false };
 const pads = { left: false, right: false };
 const touch = { left: false, right: false };
@@ -79,6 +81,8 @@ bindHold($("pad-right"), (down) => { pads.right = down; $("pad-right").classList
 bindHold($("touch-left"), (down) => { touch.left = down; });
 bindHold($("touch-right"), (down) => { touch.right = down; });
 paintCameraButton();
+$("ready-start").addEventListener("click", () => sendReady("start"));
+$("ready-cancel").addEventListener("click", () => sendReady("cancel"));
 $("camera-toggle").addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
@@ -182,11 +186,15 @@ function onMessage(msg) {
   paintHud(msg);
   fillScores($("round-list"), msg.roundBoard, "round");
   $("phase").textContent = phaseLabel(msg);
+  paintReady(msg);
   const banner = $("banner");
   const line = bannerText(msg);
   banner.hidden = !line;
   banner.textContent = line || "";
-  if (msg.events?.length) showToast(msg.events[msg.events.length - 1]);
+  if (msg.events?.length) {
+    const toast = pickToast(msg.events, msg.hud?.name || $("me-name").textContent);
+    if (toast?.text) showToast(toast);
+  }
   soundtrack.sync({ ...msg, meName: msg.hud?.name || $("me-name").textContent });
   if (msg.hud?.appliedSeq && sentAt.has(msg.hud.appliedSeq)) {
     /* client observation is available; the displayed figure uses the server age */
@@ -194,17 +202,51 @@ function onMessage(msg) {
 }
 
 function phaseLabel(msg) {
+  if (msg.phase === "arming") return `Starting in ${msg.countdown}s`;
   if (msg.phase === "countdown") return `Round ${msg.round} · ${msg.countdown}`;
   if (msg.phase === "playing") return `Round ${msg.round} · ${msg.alive} live`;
   if (msg.phase === "ended") return msg.winner ? `${msg.winner.name} takes it` : "Round over";
   return msg.round ? `Lobby · after round ${msg.round}` : "Lobby";
 }
 
+function paintReady(msg) {
+  const bar = $("ready-bar");
+  const start = $("ready-start");
+  const cancel = $("ready-cancel");
+  const note = $("ready-note");
+  const open = msg.phase === "lobby" || msg.phase === "ended" || msg.phase === "arming";
+  if (!meId || !open) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const mine = msg.arming && msg.arming.id === meId;
+  if (msg.phase === "arming") {
+    start.hidden = true;
+    cancel.hidden = !!mine;
+    note.textContent = mine
+      ? `You started it · ${msg.countdown}s. Anyone else can cancel.`
+      : `${msg.arming?.name || "Someone"} started a round · ${msg.countdown}s`;
+  } else {
+    start.hidden = false;
+    cancel.hidden = true;
+    note.textContent = msg.phase === "ended"
+      ? "Scoreboard's up. Start the next round when you like."
+      : "Anyone can start. Someone else can cancel.";
+  }
+}
+
+function sendReady(action) {
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(JSON.stringify({ type: "ready", action }));
+}
+
 function bannerText(msg) {
   if (!msg.hud) return "";
   if (msg.hud.waiting) return "You're in for the next round.";
   if (msg.phase === "playing" && msg.hud.alive === false) return "You're out this round. The trail stays.";
-  if (msg.phase === "lobby") return "Waiting for the host to start.";
+  if (msg.phase === "lobby") return "";
+  if (msg.phase === "arming") return "";
   return "";
 }
 
@@ -226,12 +268,13 @@ function paintHud(msg) {
   setStat("st-loss", `${Math.round(hud.loss * 100)}%`, hud.loss > 0.05);
   setStat("st-in", `${Math.round(input)} ms`, input > 180);
   setStat("st-dq", String(hud.deltaQ), hud.deltaQ > 120);
+  paintStrip(hud, latency);
   const chips = $("chips");
   chips.replaceChildren();
   for (const effect of hud.effects || []) {
     const spec = EFFECTS[effect.id];
     const chip = document.createElement("span");
-    chip.className = `chip ${spec?.attack ? "attack" : "buff"}`;
+    chip.className = `chip ${spec?.joke ? "joke" : spec?.attack ? "attack" : "buff"}`;
     const left = effect.ms == null ? "armed" : `${Math.max(1, Math.ceil(effect.ms / 1000))}s`;
     const from = effect.from && effect.from !== hud.name ? ` · ${effect.from}` : "";
     chip.textContent = `${spec?.name || effect.id} ${left}${from}`;
@@ -243,6 +286,55 @@ function paintHud(msg) {
     quiet.textContent = "Pipe is clean.";
     chips.append(quiet);
   }
+}
+
+function paintStrip(hud, latency) {
+  $("strip-swatch").style.background = hud.color || "transparent";
+  $("strip-score").textContent = String(hud.sessionScore ?? 0);
+  const lat = $("strip-lat");
+  lat.textContent = `${Math.round(latency)}`;
+  lat.classList.toggle("warn", latency > 180);
+  const jit = $("strip-jit");
+  jit.textContent = `${hud.jitterMs}`;
+  jit.classList.toggle("warn", hud.jitterMs > 40);
+  const loss = $("strip-loss");
+  loss.textContent = `${Math.round(hud.loss * 100)}%`;
+  loss.classList.toggle("warn", hud.loss > 0.05);
+  const box = $("strip-effects");
+  box.replaceChildren();
+  for (const effect of hud.effects || []) box.append(effectIcon(effect));
+}
+
+function effectIcon(effect) {
+  const spec = EFFECTS[effect.id] || {};
+  const kind = spec.joke ? "joke" : spec.attack ? "debuff" : "buff";
+  const total = spec.ms || 0;
+  const frac = effect.ms == null || total <= 0 ? 1 : Math.max(0, Math.min(1, effect.ms / total));
+  const radius = 14;
+  const circ = 2 * Math.PI * radius;
+  const wrap = document.createElement("div");
+  wrap.className = `fx-icon ${kind}`;
+  const from = effect.from && effect.from !== $("me-name").textContent ? ` from ${effect.from}` : "";
+  wrap.title = `${spec.name || effect.id}${from}`;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 36 36");
+  svg.setAttribute("aria-hidden", "true");
+  const bg = document.createElementNS(svg.namespaceURI, "circle");
+  bg.setAttribute("cx", "18");
+  bg.setAttribute("cy", "18");
+  bg.setAttribute("r", String(radius));
+  bg.setAttribute("class", "ring-bg");
+  const fg = document.createElementNS(svg.namespaceURI, "circle");
+  fg.setAttribute("cx", "18");
+  fg.setAttribute("cy", "18");
+  fg.setAttribute("r", String(radius));
+  fg.setAttribute("class", "ring");
+  fg.setAttribute("stroke-dasharray", `${(frac * circ).toFixed(2)} ${circ.toFixed(2)}`);
+  svg.append(bg, fg);
+  const label = document.createElement("b");
+  label.textContent = spec.short || "•";
+  wrap.append(svg, label);
+  return wrap;
 }
 
 function formatMs(value) {
@@ -294,10 +386,32 @@ function sampleSpark() {
   ctx.stroke();
 }
 
-function showToast(text) {
-  $("toast").textContent = text;
+function showToast(toast) {
+  const el = $("toast");
+  const text = typeof toast === "string" ? toast : toast.text;
+  const big = typeof toast === "object" && toast.big;
+  const follow = typeof toast === "object" ? toast.follow : null;
+  el.textContent = text;
+  el.classList.toggle("big", !!big);
+  el.classList.remove("follow");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 2800);
+  clearTimeout(toastFollow);
+  if (follow) {
+    toastTimer = setTimeout(() => {
+      el.textContent = follow;
+      el.classList.remove("big");
+      el.classList.add("follow");
+      toastFollow = setTimeout(() => {
+        el.textContent = "";
+        el.classList.remove("follow");
+      }, 2200);
+    }, 1500);
+    return;
+  }
+  toastTimer = setTimeout(() => {
+    el.textContent = "";
+    el.classList.remove("big");
+  }, 2800);
 }
 
 function pushInput() {
@@ -340,7 +454,7 @@ function paint(now) {
   lastPaint = now;
   const focus = playerFocus(world, meId, now);
   const phase = world.state?.phase;
-  const inRound = phase === "countdown" || phase === "playing" || phase === "ended";
+  const inRound = phase === "countdown" || phase === "playing" || phase === "ended" || phase === "arming";
   const view = stepCamera(cam, {
     mode: cameraMode,
     width,
