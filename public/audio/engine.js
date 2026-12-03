@@ -390,6 +390,20 @@ export function createEngine(ctx, options = {}) {
   }
 
   function playSfx(kind, time) {
+    if (kind === "jackpot") {
+      [523, 659, 784, 1046].forEach((freq, i) => {
+        const t0 = time + i * 0.07;
+        const osc = startOsc("sawtooth", freq, t0, t0 + 0.18);
+        const shine = startOsc("sine", freq * 2, t0, t0 + 0.12);
+        const amp = envGain(0.07, t0, 0.004, 0.03, 0.1);
+        const amp2 = envGain(0.04, t0, 0.004, 0, 0.08);
+        osc.connect(amp);
+        shine.connect(amp2);
+        amp.connect(music);
+        amp2.connect(music);
+      });
+      return;
+    }
     if (kind === "pickup") {
       const a = startOsc("sine", 880, time, time + 0.12);
       const b = startOsc("sine", 1320, time + 0.06, time + 0.18);

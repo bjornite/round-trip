@@ -58,11 +58,13 @@ function connect() {
       fillScores($("tonight"), msg.leaderboard, "night");
       const label = msg.phase === "playing"
         ? `Round ${msg.round} · ${msg.alive} still in`
-        : msg.phase === "countdown"
-          ? `Arming round ${msg.round}`
-          : msg.phase === "ended"
-            ? "Between the cheer and the next start"
-            : "Lobby";
+        : msg.phase === "arming"
+          ? `Players starting in ${msg.countdown}s${msg.arming?.name ? ` · ${msg.arming.name}` : ""}`
+          : msg.phase === "countdown"
+            ? `Round ${msg.round} countdown`
+            : msg.phase === "ended"
+              ? "Between the cheer and the next start"
+              : "Lobby";
       const extra = Date.now() < noteUntil ? `${note} ` : "";
       $("status").textContent = `${extra}${label}`;
       soundtrack.sync(msg);

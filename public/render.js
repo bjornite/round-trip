@@ -2,7 +2,17 @@ import { fitScale, TRAIL_STROKE } from "/shared/camera.js";
 import { ARENA, EFFECTS } from "/shared/constants.js";
 import { appendTrail } from "/shared/trails.js";
 
-const ATTACKS = new Set(["latency", "jitter", "loss", "throttle", "bloat", "ddos"]);
+function effectSpec(id) {
+  return EFFECTS[id] || null;
+}
+
+function effectKind(id) {
+  const spec = effectSpec(id);
+  if (!spec) return "buff";
+  if (spec.joke) return "joke";
+  if (spec.attack) return "debuff";
+  return "buff";
+}
 
 export function createWorld() {
   const trails = new Map();
@@ -109,7 +119,7 @@ export function drawArena(ctx, world, width, height, dpr, opts = {}) {
     }
   }
 
-  for (const pickup of state.pickups || []) drawPickup(ctx, pickup);
+  for (const pickup of state.pickups || []) drawPickup(ctx, pickup, t);
 
   for (const path of state.predictions || []) {
     ctx.save();
@@ -131,16 +141,9 @@ export function drawArena(ctx, world, width, height, dpr, opts = {}) {
       drawCross(ctx, head.deathX, head.deathY, head.color);
       continue;
     }
-    drawHead(ctx, live.x, live.y, live.angle, head, head.id === opts.meId);
+    drawHead(ctx, live.x, live.y, live.angle, head, head.id === opts.meId, t);
     if (showNames && head.id !== opts.meId) {
-      ctx.font = "600 20px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillStyle = "rgba(7,9,26,0.72)";
-      const label = head.name;
-      const tw = ctx.measureText(label).width;
-      ctx.fillRect(live.x - tw / 2 - 6, live.y - 34, tw + 12, 22);
-      ctx.fillStyle = "#F4F6FF";
-      ctx.fillText(label, live.x, live.y - 18);
+      drawNameplate(ctx, live.x, live.y, head);
     }
   }
 
@@ -220,25 +223,35 @@ function lerpAngle(a, b, t) {
   return a + d * t;
 }
 
-function drawHead(ctx, x, y, angle, player, mine) {
-  const impaired = (player.effects || []).some((effect) => ATTACKS.has(effect.id));
+function activeIds(player) {
+  const ids = (player.effects || []).map((effect) => effect.id);
+  if (player.shield && !ids.includes("fec")) ids.push("fec");
+  return ids;
+}
+
+function drawHead(ctx, x, y, angle, player, mine, now) {
+  const ids = activeIds(player);
+  const ghost = ids.includes("ghost");
+  drawAura(ctx, x, y, ids, now || 0);
   if (player.shield) {
     ctx.save();
     ctx.strokeStyle = "#E4C16A";
     ctx.lineWidth = 2;
     ctx.setLineDash([5, 4]);
     ctx.beginPath();
-    ctx.arc(x, y, 14, 0, Math.PI * 2);
+    ctx.arc(x, y, 18, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
-  if ((player.effects || []).some((effect) => effect.id === "firewall")) {
+  if (ids.includes("firewall")) {
     ctx.strokeStyle = "#8B96FF";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(x, y, 16, 0, Math.PI * 2);
+    ctx.arc(x, y, 20, 0, Math.PI * 2);
     ctx.stroke();
   }
+  ctx.save();
+  if (ghost) ctx.globalAlpha = 0.55;
   ctx.fillStyle = player.color;
   ctx.beginPath();
   ctx.arc(x, y, mine ? 8.5 : 7.5, 0, Math.PI * 2);
@@ -253,12 +266,105 @@ function drawHead(ctx, x, y, angle, player, mine) {
   ctx.moveTo(x, y);
   ctx.lineTo(x + Math.cos(angle) * 18, y + Math.sin(angle) * 18);
   ctx.stroke();
-  if (impaired) {
-    ctx.fillStyle = "#FF5C73";
+  ctx.restore();
+}
+
+function drawAura(ctx, x, y, ids, now) {
+  const t = now / 1000;
+  const debuff = ids.some((id) => effectKind(id) === "debuff");
+  const buff = ids.some((id) => effectKind(id) === "buff");
+  const joke = ids.some((id) => effectKind(id) === "joke");
+  if (buff) paintGlow(ctx, x, y, "#5EE0A0", "#7AF0FF", t, 0);
+  if (debuff) paintGlow(ctx, x, y, "#FF5C73", "#C86BFF", t, 1.7);
+  if (joke) paintJokeSpark(ctx, x, y, t);
+}
+
+function paintGlow(ctx, x, y, a, b, t, phase) {
+  const pulse = 0.55 + 0.45 * Math.sin(t * 6 + phase);
+  const r = 18 + pulse * 7;
+  ctx.save();
+  const g = ctx.createRadialGradient(x, y, 4, x, y, r + 14);
+  g.addColorStop(0, a);
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.globalAlpha = 0.28 + 0.22 * pulse;
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r + 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 0.95;
+  ctx.strokeStyle = phase ? b : a;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(x, y, r, t * 2.2 + phase, t * 2.2 + phase + Math.PI * 1.35);
+  ctx.stroke();
+  for (let i = 0; i < 5; i++) {
+    const ang = t * 3.1 + phase + i * ((Math.PI * 2) / 5);
+    ctx.fillStyle = i % 2 ? a : b;
     ctx.beginPath();
-    ctx.arc(x + 8, y - 8, 3.2, 0, Math.PI * 2);
+    ctx.arc(x + Math.cos(ang) * (r + 1), y + Math.sin(ang) * (r + 1), 2.3, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.restore();
+}
+
+function paintJokeSpark(ctx, x, y, t) {
+  const pulse = 0.5 + 0.5 * Math.sin(t * 10);
+  ctx.save();
+  const g = ctx.createRadialGradient(x, y, 2, x, y, 28 + pulse * 10);
+  g.addColorStop(0, "rgba(255, 246, 208, 0.95)");
+  g.addColorStop(0.45, "rgba(228, 193, 106, 0.55)");
+  g.addColorStop(1, "rgba(228, 193, 106, 0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, 36, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#FFF6D0";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 6; i++) {
+    const ang = t * 4 + i;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(ang) * 12, y + Math.sin(ang) * 12);
+    ctx.lineTo(x + Math.cos(ang) * (22 + pulse * 8), y + Math.sin(ang) * (22 + pulse * 8));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawNameplate(ctx, x, y, player) {
+  const badges = activeIds(player)
+    .map((id) => ({ id, spec: effectSpec(id) }))
+    .filter((row) => row.spec);
+  ctx.font = "600 20px sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const nameW = ctx.measureText(player.name).width;
+  ctx.font = "700 12px ui-monospace, monospace";
+  const badgeW = badges.reduce((sum, row) => sum + ctx.measureText(row.spec.short).width + 12, 0);
+  const gap = badges.length ? 6 : 0;
+  const total = nameW + gap + badgeW;
+  const left = x - total / 2;
+  const top = y - 36;
+  ctx.fillStyle = "rgba(7,9,26,0.78)";
+  ctx.fillRect(left - 6, top, total + 12, 22);
+  ctx.font = "600 20px sans-serif";
+  ctx.fillStyle = "#F4F6FF";
+  ctx.fillText(player.name, left, y - 19);
+  let cursor = left + nameW + gap;
+  ctx.font = "700 12px ui-monospace, monospace";
+  ctx.textBaseline = "middle";
+  for (const row of badges) {
+    const w = ctx.measureText(row.spec.short).width + 8;
+    const kind = effectKind(row.id);
+    ctx.fillStyle = kind === "debuff" ? "rgba(200, 107, 255, 0.9)" : kind === "joke" ? "#E4C16A" : "rgba(94, 224, 160, 0.92)";
+    ctx.fillRect(cursor, y - 32, w, 15);
+    ctx.fillStyle = kind === "joke" ? "#1A1400" : "#07091A";
+    ctx.textAlign = "center";
+    ctx.fillText(row.spec.short, cursor + w / 2, y - 24);
+    cursor += w + 4;
+    ctx.textAlign = "left";
+  }
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "center";
 }
 
 function drawCross(ctx, x, y, color) {
@@ -274,13 +380,23 @@ function drawCross(ctx, x, y, color) {
   ctx.globalAlpha = 1;
 }
 
-function drawPickup(ctx, pickup) {
-  const spec = EFFECTS[pickup.kind];
+function pickupColor(pickup) {
+  if (effectSpec(pickup.kind)?.joke) return "#E4C16A";
+  return pickup.attack ? "#FF5C73" : "#5EE0A0";
+}
+
+function drawPickup(ctx, pickup, now) {
+  const spec = effectSpec(pickup.kind);
+  if (spec?.joke) {
+    drawBandwidthPickup(ctx, pickup, now || 0);
+    return;
+  }
+  const color = pickupColor(pickup);
   ctx.save();
   ctx.translate(pickup.x, pickup.y);
   ctx.rotate(Math.PI / 4);
-  ctx.fillStyle = pickup.attack ? "rgba(255,92,115,0.18)" : "rgba(91,104,255,0.2)";
-  ctx.strokeStyle = pickup.attack ? "#FF5C73" : "#A8B0FF";
+  ctx.fillStyle = pickup.attack ? "rgba(255,92,115,0.18)" : "rgba(94,224,160,0.16)";
+  ctx.strokeStyle = color;
   ctx.lineWidth = 2;
   ctx.fillRect(-11, -11, 22, 22);
   ctx.strokeRect(-11, -11, 22, 22);
@@ -291,6 +407,39 @@ function drawPickup(ctx, pickup) {
   ctx.fillStyle = "#F4F6FF";
   ctx.fillText(spec?.short || "?", pickup.x, pickup.y);
   ctx.textBaseline = "alphabetic";
+}
+
+function drawBandwidthPickup(ctx, pickup, now) {
+  const t = now / 1000;
+  const pulse = 0.5 + 0.5 * Math.sin(t * 8);
+  ctx.save();
+  ctx.translate(pickup.x, pickup.y);
+  const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, 42 + pulse * 16);
+  glow.addColorStop(0, "rgba(255, 250, 220, 0.95)");
+  glow.addColorStop(0.35, `rgba(228, 193, 106, ${0.55 + pulse * 0.35})`);
+  glow.addColorStop(1, "rgba(228, 193, 106, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 56, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.rotate(t * 2.4);
+  ctx.strokeStyle = "#FFF6D0";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(-16, -16, 32, 32);
+  ctx.rotate(-t * 4.2);
+  ctx.strokeStyle = "#E4C16A";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-11, -11, 22, 22);
+  ctx.restore();
+  ctx.save();
+  ctx.font = "800 15px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#1A1408";
+  ctx.fillText("+1000 Mbps", pickup.x + 1, pickup.y + 1);
+  ctx.fillStyle = "#FFF6D0";
+  ctx.fillText("+1000 Mbps", pickup.x, pickup.y);
+  ctx.restore();
 }
 
 export function fillScores(list, rows, mode) {
@@ -313,12 +462,28 @@ export function fillScores(list, rows, mode) {
     dot.style.background = row.color || "transparent";
     const name = document.createElement("span");
     name.textContent = row.name;
+    const fx = document.createElement("span");
+    fx.className = "name-fx";
+    if (mode === "round") {
+      for (const effect of row.effects || []) {
+        const id = effect.id || effect;
+        const spec = effectSpec(id);
+        if (!spec) continue;
+        const pip = document.createElement("i");
+        pip.className = `pip ${effectKind(id)}`;
+        pip.textContent = spec.short;
+        const from = effect.from && effect.from !== row.name ? ` from ${effect.from}` : "";
+        pip.title = `${spec.name}${from}`;
+        fx.append(pip);
+      }
+      if (fx.childElementCount) li.classList.add("has-fx");
+    }
     const pts = document.createElement("span");
     pts.className = "pts";
     if (mode === "round") pts.textContent = `${row.score} · Δ${row.deltaQ ?? 0}`;
     else pts.textContent = String(row.score);
     if (mode !== "round") li.title = `${row.wins} wins · ${row.kills} cuts`;
-    li.append(rank, dot, name, pts);
+    li.append(rank, dot, name, fx, pts);
     list.append(li);
   }
 }
@@ -370,13 +535,28 @@ function drawMinimap(ctx, world, width, height, view, now, meId) {
     (viewH / ARENA.h) * box.h,
   );
   for (const pickup of world.state?.pickups || []) {
-    ctx.fillStyle = pickup.attack ? "#FF5C73" : "#A8B0FF";
-    ctx.fillRect(mx(pickup.x) - 1.4, my(pickup.y) - 1.4, 2.8, 2.8);
+    ctx.fillStyle = pickupColor(pickup);
+    ctx.fillRect(mx(pickup.x) - 1.6, my(pickup.y) - 1.6, 3.2, 3.2);
   }
   for (const head of world.heads.values()) {
     if (head.waiting) continue;
     const live = head.alive ? sampleHead(head, now) : { x: head.x, y: head.y };
+    const ids = activeIds(head);
+    const ring = ids.some((id) => effectKind(id) === "debuff")
+      ? "#C86BFF"
+      : ids.some((id) => effectKind(id) === "joke")
+        ? "#E4C16A"
+        : ids.length
+          ? "#5EE0A0"
+          : null;
     ctx.globalAlpha = head.alive ? 1 : 0.4;
+    if (ring) {
+      ctx.strokeStyle = ring;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(mx(live.x), my(live.y), head.id === meId ? 4.2 : 3.4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.fillStyle = head.color;
     ctx.beginPath();
     ctx.arc(mx(live.x), my(live.y), head.id === meId ? 2.5 : 1.7, 0, Math.PI * 2);
@@ -405,7 +585,7 @@ function drawEdgeIndicators(ctx, world, width, height, view, now, meId, mini) {
       view,
       pickup.x,
       pickup.y,
-      pickup.attack ? "#FF5C73" : "#A8B0FF",
+      pickupColor(pickup),
       "packet",
       pad,
       mini,
@@ -460,19 +640,29 @@ function edgePoint(width, height, sx, sy, pad) {
 
 function drawAnnounce(ctx, state, width, height) {
   let text = "";
-  if (state.countdown) text = String(state.countdown);
-  else if (state.announce === "go") text = "GO";
+  let sub = "";
+  if (state.countdown) {
+    text = String(state.countdown);
+    if (state.phase === "arming") {
+      sub = state.arming?.name ? `${state.arming.name} started this` : "Get ready";
+    }
+  } else if (state.announce === "go") text = "GO";
   else if (state.phase === "ended" && state.winner) text = state.winner.name;
   else if (state.phase === "ended") text = "Nobody left";
   if (!text) return;
+  const size = Math.max(42, Math.min(92, Math.min(width, height) * 0.22));
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = "700 92px sans-serif";
+  ctx.font = `700 ${size}px sans-serif`;
   ctx.fillStyle = "rgba(7,9,26,0.45)";
   ctx.fillText(text, width / 2 + 3, height / 2 + 4);
   ctx.fillStyle = state.phase === "ended" ? "#E4C16A" : "#F4F6FF";
   ctx.fillText(text, width / 2, height / 2);
-  if (state.phase === "ended" && state.winner) {
+  if (sub) {
+    ctx.font = `600 ${Math.max(14, Math.round(size * 0.28))}px sans-serif`;
+    ctx.fillStyle = "#C9D0FF";
+    ctx.fillText(sub, width / 2, height / 2 + size * 0.62);
+  } else if (state.phase === "ended" && state.winner) {
     ctx.font = "600 18px sans-serif";
     ctx.fillStyle = "#C9D0FF";
     ctx.fillText("last route standing", width / 2, height / 2 + 58);

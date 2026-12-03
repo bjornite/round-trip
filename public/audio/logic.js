@@ -146,11 +146,11 @@ export function roundIntensity(alive, field) {
 export function selectCue(state) {
   const phase = state?.phase || "lobby";
   if (phase === "ended") return { id: "sting", intensity: 1 };
-  if (phase === "playing" || phase === "countdown") {
+  if (phase === "playing" || phase === "countdown" || phase === "arming") {
     const field = fieldSize(state);
     const alive = state?.alive ?? field;
     const intensity = roundIntensity(alive, field);
-    if (phase === "countdown") return { id: "round", intensity: Math.min(intensity, 0.48) };
+    if (phase !== "playing") return { id: "round", intensity: Math.min(intensity, 0.48) };
     return { id: "round", intensity };
   }
   return { id: "lobby", intensity: 0.4 };
@@ -290,7 +290,7 @@ export function playerSfx({ events, name, prevEffects, effects }) {
     for (const text of events || []) {
       if (typeof text !== "string") continue;
       if (isOwnCrash(text, name)) push("crash");
-      if (isOwnPickup(text, name)) push("pickup");
+      if (isOwnPickup(text, name)) push(text.includes("Bandwidth") ? "jackpot" : "pickup");
       if (isOwnHit(text, name)) push("hit");
     }
   }
@@ -298,7 +298,7 @@ export function playerSfx({ events, name, prevEffects, effects }) {
   for (const effect of effects || []) {
     const id = typeof effect === "string" ? effect : effect.id;
     if (!id || prev.has(id)) continue;
-    if (id === "latency" || id === "jitter" || id === "loss" || id === "throttle" || id === "bloat" || id === "ddos") {
+    if (id === "latency" || id === "jitter" || id === "loss" || id === "overclock" || id === "drift" || id === "bloat" || id === "ddos") {
       push("hit");
     }
   }

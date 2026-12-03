@@ -1,5 +1,6 @@
 import { attachSoundtrack } from "/audio/controller.js";
 import { createWorld, drawArena, fillScores } from "/render.js";
+import { pickToast } from "/shared/toasts.js";
 import { startSnow } from "/snow.js";
 
 const $ = (id) => document.getElementById(id);
@@ -7,6 +8,8 @@ const canvas = $("game");
 const world = createWorld();
 const feed = [];
 let ws = null;
+let toastTimer = 0;
+let toastFollow = 0;
 const soundtrack = attachSoundtrack("screen", {
   hint: $("sound-hint"),
   mute: $("sound-mute"),
@@ -55,13 +58,17 @@ function connect() {
 }
 
 function phaseLabel(msg) {
+  if (msg.phase === "arming") {
+    const who = msg.arming?.name ? ` · ${msg.arming.name}` : "";
+    return `Starting in ${msg.countdown}s${who}`;
+  }
   if (msg.phase === "countdown") return `Round ${msg.round} · ${msg.countdown}`;
   if (msg.phase === "playing") {
     const left = msg.roundLeftMs == null ? "" : ` · ${Math.ceil(msg.roundLeftMs / 1000)}s`;
     return `Round ${msg.round}${left}`;
   }
   if (msg.phase === "ended") return msg.winner ? `${msg.winner.name} wins round ${msg.round}` : "Round over";
-  return msg.round ? "Between rounds" : "Waiting for the host";
+  return msg.round ? "Between rounds" : "Waiting to start";
 }
 
 function pushFeed(events) {
@@ -74,7 +81,33 @@ function pushFeed(events) {
     li.textContent = text;
     list.append(li);
   }
-  $("toast").textContent = feed[0] || "";
+  const toast = pickToast(events, null);
+  if (toast?.text) showToast(toast);
+}
+
+function showToast(toast) {
+  const el = $("toast");
+  el.textContent = toast.text;
+  el.classList.toggle("big", !!toast.big);
+  el.classList.remove("follow");
+  clearTimeout(toastTimer);
+  clearTimeout(toastFollow);
+  if (toast.follow) {
+    toastTimer = setTimeout(() => {
+      el.textContent = toast.follow;
+      el.classList.remove("big");
+      el.classList.add("follow");
+      toastFollow = setTimeout(() => {
+        el.textContent = "";
+        el.classList.remove("follow");
+      }, 2400);
+    }, 1600);
+    return;
+  }
+  toastTimer = setTimeout(() => {
+    el.textContent = "";
+    el.classList.remove("big");
+  }, 3200);
 }
 
 function admin(action) {

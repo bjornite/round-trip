@@ -7,22 +7,31 @@ import {
   DDOS_LATENCY_MS,
   DDOS_LOSS,
   DDOS_SPEED,
+  DDOS_TURN,
+  DRIFT_MUL,
+  HOLE_TICKS,
   JITTER_MAX_MS,
   LATENCY_MS,
   LOSS_P,
+  OVERCLOCK_MUL,
+  PICKUP_POINTS,
   QOS_MUL,
   ROUTE_MUL,
-  THROTTLE_MUL,
+  SURVIVAL_PER_SEC,
   TICK_HZ,
+  TRAIL_GROWTH_PER_SEC,
+  TRIM_KEEP,
   nowFromTick,
 } from "../shared/constants.js";
 import {
   addedLatency,
   hasFirewall,
+  hasGhost,
   hudStats,
   lossProb,
   qualityAttenuation,
   speedMul,
+  turnMul,
 } from "../server/effects.js";
 import {
   addPlayer,
@@ -31,8 +40,10 @@ import {
   createGame,
   debugPlaying,
   enqueueInput,
+  eventText,
   forecast,
   give,
+  paintTrail,
   placePlayer,
   predictionsFor,
 } from "../server/sim.js";
@@ -123,21 +134,24 @@ test("packet loss drops inputs and can zero a tick", () => {
   assert.equal(clean.steer, 1);
 });
 
-test("bandwidth throttle slows you and QoS speeds you up", () => {
+test("traffic shaping slows you and line rate speeds an opponent up", () => {
   const game = world();
   const slow = person(game, "Slow", 200, 200, 0);
   const fast = person(game, "Fast", 200, 500, 0);
   const base = person(game, "Base", 200, 700, 0);
   ready(game);
   game.starters = 3;
-  give(game, slow, "throttle", null);
-  give(game, fast, "qos", null);
+  assert.ok(QOS_MUL < 1);
+  assert.ok(OVERCLOCK_MUL > 1);
+  give(game, slow, "qos", slow);
+  give(game, fast, "overclock", null);
   advanceTicks(game, TICK_HZ);
   const baseDx = base.x - 200;
   assert.ok(Math.abs(baseDx - BASE_SPEED) < 1);
-  assert.ok(Math.abs((slow.x - 200) / baseDx - THROTTLE_MUL) < 0.02);
-  assert.ok(Math.abs((fast.x - 200) / baseDx - QOS_MUL) < 0.02);
-  assert.equal(speedMul(slow, game.nowMs), THROTTLE_MUL);
+  assert.ok(Math.abs((slow.x - 200) / baseDx - QOS_MUL) < 0.02);
+  assert.ok(Math.abs((fast.x - 200) / baseDx - OVERCLOCK_MUL) < 0.02);
+  assert.equal(speedMul(slow, game.nowMs), QOS_MUL);
+  assert.equal(speedMul(fast, game.nowMs), OVERCLOCK_MUL);
   assert.ok(slow.alive && fast.alive && base.alive);
 });
 
@@ -169,10 +183,37 @@ test("DDoS impairs everyone else and leaves the attacker clean", () => {
   assert.equal(attacker.effects.some((e) => e.id === "ddos"), false);
   assert.equal(addedLatency(one, game.nowMs), DDOS_LATENCY_MS);
   assert.equal(lossProb(one, game.nowMs), DDOS_LOSS);
+  assert.ok(DDOS_SPEED > 1);
+  assert.ok(DDOS_TURN < 1);
   assert.ok(Math.abs(speedMul(one, game.nowMs) - DDOS_SPEED) < 1e-9);
+  assert.ok(Math.abs(turnMul(one, game.nowMs) - DDOS_TURN) < 1e-9);
   assert.equal(one.effects.some((e) => e.id === "ddos"), true);
   assert.equal(two.effects.some((e) => e.id === "ddos"), false);
   assert.equal(hasFirewall(two, game.nowMs), true);
+});
+
+test("route flap widens the turn and route optimisation sharpens it", () => {
+  const game = world();
+  const wide = person(game, "Wide", 300, 200, 0);
+  const sharp = person(game, "Sharp", 300, 450, 0);
+  const plain = person(game, "Plain", 1000, 700, 0);
+  ready(game);
+  game.starters = 3;
+  give(game, wide, "drift", null);
+  give(game, sharp, "route", null);
+  wide.spawnGrace = 500;
+  sharp.spawnGrace = 500;
+  plain.spawnGrace = 500;
+  enqueueInput(game, wide, { seq: 1, steer: 1, recvMs: 0 });
+  enqueueInput(game, sharp, { seq: 1, steer: 1, recvMs: 0 });
+  enqueueInput(game, plain, { seq: 1, steer: 1, recvMs: 0 });
+  advanceTicks(game, TICK_HZ);
+  assert.ok(Math.abs(plain.angle - BASE_TURN) < 0.05);
+  assert.ok(DRIFT_MUL < 1);
+  assert.ok(Math.abs(wide.angle / plain.angle - DRIFT_MUL) < 0.05);
+  assert.ok(Math.abs(sharp.angle / plain.angle - ROUTE_MUL) < 0.05);
+  assert.ok(wide.angle < plain.angle);
+  assert.ok(sharp.angle > plain.angle);
 });
 
 test("route optimisation tightens the turn", () => {
@@ -251,8 +292,79 @@ test("attacks from a packet hit the nearest other player", () => {
   const near = person(game, "Near", 460, 450, 0);
   const far = person(game, "Far", 1200, 800, 0);
   ready(game);
-  applyPickup(game, me, "throttle");
-  assert.equal(near.effects.some((e) => e.id === "throttle"), true);
-  assert.equal(far.effects.some((e) => e.id === "throttle"), false);
-  assert.equal(me.effects.some((e) => e.id === "throttle"), false);
+  applyPickup(game, me, "overclock");
+  assert.equal(near.effects.some((e) => e.id === "overclock"), true);
+  assert.equal(far.effects.some((e) => e.id === "overclock"), false);
+  assert.equal(me.effects.some((e) => e.id === "overclock"), false);
+  assert.ok(speedMul(near, game.nowMs) > 1);
+  assert.equal(speedMul(me, game.nowMs), 1);
+});
+
+test("a GRE tunnel passes through ink and still dies on a wall", () => {
+  const game = world();
+  const player = person(game, "Ghost", 200, 400, 0);
+  const ink = person(game, "Ink", 100, 100, 0);
+  ready(game);
+  game.starters = 2;
+  paintTrail(game, ink, [
+    [240, 400],
+    [244, 400],
+    [248, 400],
+  ]);
+  give(game, player, "ghost", player);
+  placePlayer(player, 230, 400, 0);
+  assert.equal(hasGhost(player, game.nowMs), true);
+  advanceTicks(game, 4);
+  assert.equal(player.alive, true);
+  assert.ok(player.x > 248);
+  placePlayer(player, 1590, 450, 0);
+  advanceTicks(game, 1);
+  assert.equal(player.alive, false);
+});
+
+test("TTL trim shortens your own ink and a null route opens a gap", () => {
+  const game = world();
+  const player = person(game, "Trim", 200, 450, 0);
+  ready(game);
+  advanceTicks(game, TICK_HZ * 3);
+  const before = player.inkLen;
+  assert.ok(before > 200);
+  give(game, player, "trim", player);
+  assert.ok(player.inkLen <= before * TRIM_KEEP + 8);
+  assert.ok(player.trailBudget <= before * TRIM_KEEP + 1);
+  give(game, player, "hole", player);
+  assert.equal(player.drawing, false);
+  assert.equal(player.holeTicks, HOLE_TICKS);
+  advanceTicks(game, 3);
+  assert.equal(player.drawing, false);
+});
+
+test("bandwidth is a flashy pickup with no gameplay effect", () => {
+  const game = world();
+  const joke = person(game, "Joke", 200, 400, 0);
+  const twin = person(game, "Twin", 200, 700, 0);
+  ready(game);
+  game.starters = 2;
+  game.pickups.push({ id: 9, x: joke.x, y: joke.y, kind: "bandwidth", attack: false });
+  const budget = joke.trailBudget;
+  advanceTicks(game, 1);
+  assert.equal(joke.effects.some((e) => e.id === "bandwidth"), true);
+  assert.equal(joke.roundScore, SURVIVAL_PER_SEC / TICK_HZ);
+  assert.ok(joke.roundScore < PICKUP_POINTS);
+  assert.equal(joke.trailBudget, budget + TRAIL_GROWTH_PER_SEC / TICK_HZ);
+  assert.equal(twin.trailBudget, joke.trailBudget);
+  advanceTicks(game, TICK_HZ - 1);
+  assert.ok(Math.abs(joke.x - twin.x) < 1e-6);
+  assert.ok(Math.abs(joke.angle - twin.angle) < 1e-9);
+  assert.equal(joke.roundScore, twin.roundScore);
+  const jokeHud = hudStats(joke, game.nowMs);
+  const twinHud = hudStats(twin, game.nowMs);
+  assert.equal(jokeHud.addedDelayMs, twinHud.addedDelayMs);
+  assert.equal(jokeHud.jitterMs, twinHud.jitterMs);
+  assert.equal(jokeHud.loss, twinHud.loss);
+  assert.equal(jokeHud.deltaQ, twinHud.deltaQ);
+  assert.equal(speedMul(joke, game.nowMs), 1);
+  assert.equal(turnMul(joke, game.nowMs), 1);
+  const line = eventText(game.events.find((event) => event.type === "joke"));
+  assert.match(line, /\+1000 Mbps/);
 });

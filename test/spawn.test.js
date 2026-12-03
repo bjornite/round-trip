@@ -7,7 +7,7 @@ import {
   SPAWN_CLEARANCE_MARGIN,
   SPAWN_GRACE_TICKS,
   SPAWN_PATH_GAP,
-  SPAWN_SEPARATION,
+  SPAWN_SAFE_SECONDS,
   TICK_HZ,
   spawnClearancePx,
 } from "../shared/constants.js";
@@ -60,39 +60,43 @@ test("spawn clearance is protection travel plus a margin", () => {
   assert.ok(spawnClearancePx() > (BASE_SPEED * SPAWN_GRACE_TICKS) / TICK_HZ);
 });
 
-test("spawns face the centre, stay apart, and do not aim into each other", () => {
-  const clearance = spawnClearancePx();
-  const cx = ARENA.w / 2;
-  const cy = ARENA.h / 2;
-  for (const n of [1, 2, 8, 15]) {
+test("opening paths stay clear of walls and each other for 2 to 20 players", () => {
+  const travel = BASE_SPEED * SPAWN_SAFE_SECONDS;
+  assert.ok(travel > spawnClearancePx() * 0.9);
+  const margin = 80;
+  for (let n = 2; n <= 20; n++) {
     for (const seed of [1, 7, 42]) {
       const game = roster(seed, n);
       const paths = game.players.map((player) => {
-        const towardX = cx - player.x;
-        const towardY = cy - player.y;
-        const toward = Math.hypot(towardX, towardY);
-        const dot = (Math.cos(player.angle) * towardX + Math.sin(player.angle) * towardY) / toward;
-        assert.ok(dot > 0.98, `seed ${seed} n ${n} heading ${dot}`);
-        assert.ok(player.x > HEAD_RADIUS && player.x < ARENA.w - HEAD_RADIUS);
-        assert.ok(player.y > HEAD_RADIUS && player.y < ARENA.h - HEAD_RADIUS);
+        assert.ok(player.x >= margin && player.x <= ARENA.w - margin, `n ${n} x ${player.x}`);
+        assert.ok(player.y >= margin && player.y <= ARENA.h - margin, `n ${n} y ${player.y}`);
         const ahead = wallClearance(player.x, player.y, player.angle);
-        assert.ok(ahead > clearance, `seed ${seed} wall clearance ${ahead}`);
+        assert.ok(ahead >= travel, `seed ${seed} n ${n} wall ${ahead}`);
         return {
           x: player.x,
           y: player.y,
-          ex: player.x + Math.cos(player.angle) * clearance,
-          ey: player.y + Math.sin(player.angle) * clearance,
+          ex: player.x + Math.cos(player.angle) * travel,
+          ey: player.y + Math.sin(player.angle) * travel,
         };
       });
       for (let i = 0; i < paths.length; i++) {
         for (let j = i + 1; j < paths.length; j++) {
-          const apart = Math.hypot(paths[i].x - paths[j].x, paths[i].y - paths[j].y);
-          assert.ok(apart >= SPAWN_SEPARATION, `seed ${seed} separation ${apart}`);
           const gap = segmentDistance(paths[i], paths[j]);
-          assert.ok(gap >= SPAWN_PATH_GAP, `seed ${seed} path gap ${gap}`);
+          assert.ok(gap >= SPAWN_PATH_GAP, `seed ${seed} n ${n} path gap ${gap}`);
         }
       }
     }
+  }
+});
+
+test("twenty idle players survive the safe opening window", () => {
+  const game = roster(3, 20);
+  advanceTicks(game, game.countdownTicks + SPAWN_SAFE_SECONDS * TICK_HZ);
+  assert.equal(game.phase, "playing");
+  for (const player of game.players) {
+    assert.equal(player.alive, true, player.name);
+    assert.ok(player.x > HEAD_RADIUS && player.x < ARENA.w - HEAD_RADIUS);
+    assert.ok(player.y > HEAD_RADIUS && player.y < ARENA.h - HEAD_RADIUS);
   }
 });
 
